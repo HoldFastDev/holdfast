@@ -1,0 +1,43 @@
+{
+  "agents": {
+    "treasury-bot": {
+      "chainId": 1,
+      "agentAddress": "0x1111111111111111111111111111111111111111",
+      "signer": { "type": "keystore", "path": "keys/treasury-bot.json" },
+
+      "allowedContracts": [
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+        "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+      ],
+      "whitelistedSpenders": [
+        "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+        "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+      ],
+      "allowedRecipients": [
+        "0x2222222222222222222222222222222222222222"
+      ],
+      "uniswapV3Routers": ["0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45"],
+      "wrappedNative": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+
+      "nativeUsdPrice": "3000",
+      "tokens": {
+        "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": { "standard": "erc20", "symbol": "USDC", "decimals": 6, "priceUsd": "1" },
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2": { "standard": "erc20", "symbol": "WETH", "decimals": 18, "priceUsd": "3000" }
+      },
+
+      "maxSingleApprovalUsd": 1000,
+      "softLimitUsd": 500,
+      "dailyLimitUsd": 2000,
+
+      "maxSlippageBps": 100,
+      "maxSingleTxUsd": 250,
+      "maxTxFeeUsd": 50,
+      "maxSignatureLifetimeSec": 3600,
+      "enforceMinOutput": true,
+
+      "allowedTypedDataPrimaryTypes": []
+    }
+  }
+}

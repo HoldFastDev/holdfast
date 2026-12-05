@@ -1,0 +1,56 @@
+{
+  "name": "holdfast",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Holdfast: the transaction firewall for AI agents that hold crypto. Decodes, simulates and policy-checks every transaction, holds the key, and asks the owner before anything large.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "holdfast-mcp": "dist/mcp/stdio.js"
+  },
+  "exports": {
+    "./sdk": "./dist/sdk/client.js",
+    "./mcp": "./dist/mcp/server.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "demo:fork": "anvil --fork-url ${MAINNET_RPC_URL:?set MAINNET_RPC_URL to an Ethereum mainnet RPC} --chain-id 1",
+    "demo:setup": "tsx demo/setup-fork.ts",
+    "demo:attack": "tsx demo/attack.ts",
+    "keys:new": "tsx scripts/keystore.ts new",
+    "keys:import": "tsx scripts/keystore.ts import",
+    "keys:address": "tsx scripts/keystore.ts address",
+    "admin:token": "tsx scripts/admin-token.ts",
+    "mcp": "tsx src/mcp/stdio.ts",
+    "threats:update": "tsx scripts/threats-update.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "grammy": "^1.30.0",
+    "hono": "^4.7.0",
+    "viem": "^2.30.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.2",
+    "vitest": "^5.1.2"
+  },
+  "license": "FSL-1.1-ALv2",
+  "files": [
+    "dist",
+    "dashboard",
+    "README.md",
+    "LICENSE.md",
+    "docs"
+  ]
+}

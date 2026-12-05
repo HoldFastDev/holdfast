@@ -1,0 +1,313 @@
+import { readFileSync } from 'node:fs';
+import { getAddress, isAddress, type Address, type Hex } from 'viem';
+import type { SignerSpec } from '../signer/signer.js';
+import { PERMIT2_ADDRESS } from './abis.js';
+import { applyChainPreset, CHAINS } from './chains.js';
+import { parseFixed, PRICE_DECIMALS, USD_DECIMALS } from './usd.js';
+
+/** Lower-cased address, used as the key for every allowlist lookup. */
+export type AddressKey = string;
+
+export const addressKey = (address: string): AddressKey => address.toLowerCase();
+
+export interface TokenPolicy {
+  standard: 'erc20' | 'erc721';
+  symbol: string;
+  /** ERC-20 decimals; always 0 for ERC-721. */
+  decimals: number;
+  /** Price per whole token (ERC-20) or per NFT (ERC-721), 18-decimal fixed point. */
+  price: bigint;
+}
+
+export interface AgentPolicy {
+  agentId: string;
+  chainId: number;
+  /** Transactions and signatures must come from this wallet (required: stops cross-agent policy use). */
+  agentAddress: Address;
+  /** sha256 (hex) of the bearer token this agent must present; null = no auth required. */
+  authTokenSha256: string | null;
+  /** Telegram user id that approves this agent's held requests (overrides OWNER_TELEGRAM_ID). */
+  ownerTelegramId: string | null;
+  allowedContracts: ReadonlySet<AddressKey>;
+  whitelistedSpenders: ReadonlySet<AddressKey>;
+  /** Where value may be sent (ERC-20/721 transfers, swap/sweep/unwrap recipients). */
+  allowedRecipients: ReadonlySet<AddressKey>;
+  uniswapV3Routers: ReadonlySet<AddressKey>;
+  uniswapV2Routers: ReadonlySet<AddressKey>;
+  permit2: AddressKey;
+  wrappedNative: AddressKey | null;
+  /** 18-decimal fixed point. */
+  nativePrice: bigint;
+  tokens: ReadonlyMap<AddressKey, TokenPolicy>;
+  /** Non-permit EIP-712 primary types the agent may sign without review. */
+  allowedTypedDataPrimaryTypes: ReadonlySet<string>;
+  /** Micro-USD. */
+  maxSingleApprovalUsd: bigint;
+  softLimitUsd: bigint;
+  dailyLimitUsd: bigint;
+  /** Simulation guard: max net value loss on a trade, in basis points of value sent. */
+  maxSlippageBps: number;
+  /** Simulation guard: max absolute net loss on one trade, micro-USD. */
+  maxSingleTxUsd: bigint;
+  /** Worst-case gas fee (gas × maxFeePerGas) allowed per transaction, micro-USD. */
+  maxTxFeeUsd: bigint;
+  /** If set, permit-style signatures must expire within this many seconds. */
+  maxSignatureLifetimeSec: number | null;
+  /**
+   * Check each swap's on-chain floor (amountOutMinimum / amountInMaximum) against configured prices
+   * and maxSlippageBps, so a hostile agent can't sign a sandwichable swap.
+   */
+  enforceMinOutput: boolean;
+  nativeSymbol: string;
+  uniswapV3Factory: AddressKey;
+  uniswapV3PoolInitCodeHash: Hex;
+  uniswapV2Factory: AddressKey;
+  uniswapV2PairInitCodeHash: Hex;
+  /** Firewall-held key (key isolation). null = the agent signs its own transactions. */
+  signer: SignerSpec | null;
+}
+
+/** Uniswap V3 canonical factory (Ethereum, Arbitrum, Optimism, Polygon) and pool init code hash. */
+export const UNISWAP_V3_FACTORY: Address = '0x1F98431c8aD98523631AE4a59f267346ea31F984';
+export const UNISWAP_V3_POOL_INIT_CODE_HASH: Hex = '0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54';
+/** Uniswap V2 canonical factory (Ethereum) and pair init code hash. */
+export const UNISWAP_V2_FACTORY: Address = '0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f';
+export const UNISWAP_V2_PAIR_INIT_CODE_HASH: Hex = '0x96e8ac4277198ff8b6f785478aa9a39f403cb768dd02cbee326c3e7da348845f';
+
+function readHash(value: unknown, fallback: Hex, path: string): Hex {
+  const v = value ?? fallback;
+  if (typeof v !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(v)) fail(path, 'must be a 32-byte hex string');
+  return v.toLowerCase() as Hex;
+}
+
+export type PolicyConfig = ReadonlyMap<string, AgentPolicy>;
+
+export class PolicyConfigError extends Error {
+  override name = 'PolicyConfigError';
+}
+
+type Json = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function fail(path: string, message: string): never {
+  throw new PolicyConfigError(`${path}: ${message}`);
+}
+
+function readAddress(value: unknown, path: string): Address {
+  if (typeof value !== 'string' || !isAddress(value, { strict: false })) fail(path, 'must be a 0x address');
+  return getAddress(value);
+}
+
+function readAddressSet(value: unknown, path: string, required: boolean): Set<AddressKey> {
+  if (value === undefined && !required) return new Set();
+  if (!Array.isArray(value)) fail(path, 'must be an array of addresses');
+  return new Set(value.map((v, i) => addressKey(readAddress(v, `${path}[${i}]`))));
+}
+
+function readFixed(value: unknown, decimals: number, path: string, { positive = false } = {}): bigint {
+  let n: bigint;
+  try {
+    n = parseFixed(value, decimals);
+  } catch (err) {
+    fail(path, (err as Error).message);
+  }
+  if (positive && n === 0n) fail(path, 'must be greater than 0');
+  return n;
+}
+
+function readTokens(value: unknown, path: string): Map<AddressKey, TokenPolicy> {
+  const tokens = new Map<AddressKey, TokenPolicy>();
+  if (value === undefined) return tokens;
+  if (!isObject(value)) fail(path, 'must be an object keyed by token address');
+
+  for (const [rawAddress, raw] of Object.entries(value)) {
+    const p = `${path}.${rawAddress}`;
+    const address = readAddress(rawAddress, p);
+    if (!isObject(raw)) fail(p, 'must be an object');
+    if (raw.standard !== 'erc20' && raw.standard !== 'erc721') fail(`${p}.standard`, 'must be "erc20" or "erc721"');
+    if (typeof raw.symbol !== 'string' || raw.symbol.length === 0) fail(`${p}.symbol`, 'must be a non-empty string');
+
+    let decimals = 0;
+    if (raw.standard === 'erc20') {
+      if (typeof raw.decimals !== 'number' || !Number.isInteger(raw.decimals) || raw.decimals < 0 || raw.decimals > 36) {
+        fail(`${p}.decimals`, 'must be an integer between 0 and 36');
+      }
+      decimals = raw.decimals;
+    }
+
+    tokens.set(addressKey(address), {
+      standard: raw.standard,
+      symbol: raw.symbol,
+      decimals,
+      // A zero price would value an infinite approval at $0, so it is not allowed.
+      price: readFixed(raw.priceUsd, PRICE_DECIMALS, `${p}.priceUsd`, { positive: true }),
+    });
+  }
+  return tokens;
+}
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+function readSigner(value: unknown, path: string): SignerSpec | null {
+  if (value === undefined || value === null) return null;
+  if (!isObject(value)) fail(path, 'must be an object');
+  if (value.type === 'keystore') {
+    if (typeof value.path !== 'string' || value.path.length === 0) fail(`${path}.path`, 'must be the path of a keystore v3 JSON file');
+    const passwordEnv = value.passwordEnv ?? 'SIGNER_KEYSTORE_PASSWORD';
+    if (typeof passwordEnv !== 'string' || !ENV_NAME.test(passwordEnv)) fail(`${path}.passwordEnv`, 'must be an environment variable name');
+    return { type: 'keystore', path: value.path, passwordEnv };
+  }
+  if (value.type === 'privateKeyEnv') {
+    if (typeof value.env !== 'string' || !ENV_NAME.test(value.env)) fail(`${path}.env`, 'must be an environment variable name');
+    return { type: 'privateKeyEnv', env: value.env };
+  }
+  if (value.type === 'awsKms') {
+    const keyId = value.keyId;
+    if (typeof keyId !== 'string' || !/^(arn:aws[\w-]*:kms:[\w-]+:\d{12}:(key|alias)\/[\w/+=,.@-]+|alias\/[\w/+=,.@-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mrk-[0-9a-f]{32})$/.test(keyId)) {
+      fail(`${path}.keyId`, 'must be a KMS key id, key ARN, alias name or alias ARN');
+    }
+    const region = value.region;
+    if (typeof region !== 'string' || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(region)) fail(`${path}.region`, 'must be an AWS region such as "us-east-1"');
+    const endpoint = value.endpoint ?? null;
+    if (endpoint !== null && (typeof endpoint !== 'string' || !/^https:\/\//.test(endpoint))) fail(`${path}.endpoint`, 'must be an https URL');
+    const envName = (key: string, def: string): string => {
+      const v = value[key] ?? def;
+      if (typeof v !== 'string' || !ENV_NAME.test(v)) fail(`${path}.${key}`, 'must be an environment variable name');
+      return v;
+    };
+    return {
+      type: 'awsKms',
+      keyId,
+      region,
+      endpoint,
+      accessKeyIdEnv: envName('accessKeyIdEnv', 'AWS_ACCESS_KEY_ID'),
+      secretAccessKeyEnv: envName('secretAccessKeyEnv', 'AWS_SECRET_ACCESS_KEY'),
+      sessionTokenEnv: envName('sessionTokenEnv', 'AWS_SESSION_TOKEN'),
+    };
+  }
+  if (value.type === 'turnkey') {
+    const org = value.organizationId;
+    if (typeof org !== 'string' || !/^[0-9a-fA-F-]{8,64}$/.test(org)) fail(`${path}.organizationId`, 'must be your Turnkey organization id');
+    const apiPrivateKeyEnv = value.apiPrivateKeyEnv ?? 'TURNKEY_API_PRIVATE_KEY';
+    if (typeof apiPrivateKeyEnv !== 'string' || !ENV_NAME.test(apiPrivateKeyEnv)) fail(`${path}.apiPrivateKeyEnv`, 'must be an environment variable name');
+    const baseUrl = value.baseUrl ?? null;
+    if (baseUrl !== null && (typeof baseUrl !== 'string' || !/^https:\/\//.test(baseUrl))) fail(`${path}.baseUrl`, 'must be an https URL');
+    return { type: 'turnkey', organizationId: org, apiPrivateKeyEnv, baseUrl };
+  }
+  fail(`${path}.type`, 'must be "keystore", "awsKms", "turnkey" or "privateKeyEnv"');
+}
+
+function readAgent(agentId: string, input: unknown): AgentPolicy {
+  const p = `agents.${agentId}`;
+  if (!isObject(input)) fail(p, 'must be an object');
+  let raw: Record<string, unknown> = input;
+  if (input.chain !== undefined) {
+    const name = input.chain;
+    if (typeof name !== 'string' || !Object.hasOwn(CHAINS, name)) fail(`${p}.chain`, `must be one of ${Object.keys(CHAINS).join(', ')}`);
+    const preset = CHAINS[name]!;
+    if (input.chainId !== undefined && input.chainId !== preset.chainId) fail(`${p}.chainId`, `is ${String(input.chainId)}, but chain "${name}" is ${preset.chainId}`);
+    raw = applyChainPreset(input, preset);
+  }
+
+  const chainId = raw.chainId;
+  if (typeof chainId !== 'number' || !Number.isInteger(chainId) || chainId <= 0) fail(`${p}.chainId`, 'must be a positive integer');
+
+  const softLimitUsd = readFixed(raw.softLimitUsd, USD_DECIMALS, `${p}.softLimitUsd`);
+  const dailyLimitUsd = readFixed(raw.dailyLimitUsd, USD_DECIMALS, `${p}.dailyLimitUsd`);
+  if (softLimitUsd > dailyLimitUsd) fail(`${p}.softLimitUsd`, 'must not exceed dailyLimitUsd');
+
+  const maxSlippageBps = raw.maxSlippageBps ?? 100;
+  if (typeof maxSlippageBps !== 'number' || !Number.isInteger(maxSlippageBps) || maxSlippageBps < 0 || maxSlippageBps > 10_000) {
+    fail(`${p}.maxSlippageBps`, 'must be an integer between 0 and 10000');
+  }
+
+  const lifetime = raw.maxSignatureLifetimeSec;
+  if (lifetime !== undefined && (typeof lifetime !== 'number' || !Number.isInteger(lifetime) || lifetime < 60 || lifetime > 2_592_000)) {
+    fail(`${p}.maxSignatureLifetimeSec`, 'must be an integer between 60 and 2592000');
+  }
+
+  const authToken = raw.authTokenSha256;
+  if (authToken !== undefined && (typeof authToken !== 'string' || !/^[0-9a-fA-F]{64}$/.test(authToken))) {
+    fail(`${p}.authTokenSha256`, 'must be a hex sha256 digest');
+  }
+  if (raw.agentAddress === undefined) fail(`${p}.agentAddress`, 'is required');
+
+  const nativeSymbol = raw.nativeSymbol ?? 'ETH';
+  if (typeof nativeSymbol !== 'string' || nativeSymbol.length === 0) fail(`${p}.nativeSymbol`, 'must be a non-empty string');
+
+  let ownerTelegramId: string | null = null;
+  if (raw.ownerTelegramId !== undefined) {
+    const id = String(raw.ownerTelegramId);
+    if (!/^\d{1,20}$/.test(id)) fail(`${p}.ownerTelegramId`, 'must be a numeric Telegram user id');
+    ownerTelegramId = id;
+  }
+
+  const primaryTypes = raw.allowedTypedDataPrimaryTypes ?? [];
+  if (!Array.isArray(primaryTypes) || !primaryTypes.every((t) => typeof t === 'string')) {
+    fail(`${p}.allowedTypedDataPrimaryTypes`, 'must be an array of strings');
+  }
+
+  return {
+    agentId,
+    chainId,
+    agentAddress: readAddress(raw.agentAddress, `${p}.agentAddress`),
+    authTokenSha256: typeof authToken === 'string' ? authToken.toLowerCase() : null,
+    ownerTelegramId,
+    allowedContracts: readAddressSet(raw.allowedContracts, `${p}.allowedContracts`, true),
+    whitelistedSpenders: readAddressSet(raw.whitelistedSpenders, `${p}.whitelistedSpenders`, true),
+    allowedRecipients: readAddressSet(raw.allowedRecipients, `${p}.allowedRecipients`, false),
+    uniswapV3Routers: readAddressSet(raw.uniswapV3Routers, `${p}.uniswapV3Routers`, false),
+    uniswapV2Routers: readAddressSet(raw.uniswapV2Routers, `${p}.uniswapV2Routers`, false),
+    permit2: addressKey(raw.permit2 === undefined ? PERMIT2_ADDRESS : readAddress(raw.permit2, `${p}.permit2`)),
+    wrappedNative: raw.wrappedNative === undefined ? null : addressKey(readAddress(raw.wrappedNative, `${p}.wrappedNative`)),
+    nativePrice: readFixed(raw.nativeUsdPrice, PRICE_DECIMALS, `${p}.nativeUsdPrice`, { positive: true }),
+    tokens: readTokens(raw.tokens, `${p}.tokens`),
+    allowedTypedDataPrimaryTypes: new Set(primaryTypes as string[]),
+    maxSingleApprovalUsd: readFixed(raw.maxSingleApprovalUsd, USD_DECIMALS, `${p}.maxSingleApprovalUsd`),
+    softLimitUsd,
+    dailyLimitUsd,
+    maxSlippageBps,
+    // Defaults to the soft limit: losing more than that on one trade always blocks.
+    maxSingleTxUsd: raw.maxSingleTxUsd === undefined ? softLimitUsd : readFixed(raw.maxSingleTxUsd, USD_DECIMALS, `${p}.maxSingleTxUsd`),
+    maxTxFeeUsd: raw.maxTxFeeUsd === undefined ? 50_000_000n : readFixed(raw.maxTxFeeUsd, USD_DECIMALS, `${p}.maxTxFeeUsd`),
+    maxSignatureLifetimeSec: typeof lifetime === 'number' ? lifetime : null,
+    enforceMinOutput: raw.enforceMinOutput === true,
+    nativeSymbol,
+    uniswapV3Factory: addressKey(
+      raw.uniswapV3Factory === undefined ? UNISWAP_V3_FACTORY : readAddress(raw.uniswapV3Factory, `${p}.uniswapV3Factory`),
+    ),
+    uniswapV3PoolInitCodeHash: readHash(raw.uniswapV3PoolInitCodeHash, UNISWAP_V3_POOL_INIT_CODE_HASH, `${p}.uniswapV3PoolInitCodeHash`),
+    uniswapV2Factory: addressKey(
+      raw.uniswapV2Factory === undefined ? UNISWAP_V2_FACTORY : readAddress(raw.uniswapV2Factory, `${p}.uniswapV2Factory`),
+    ),
+    uniswapV2PairInitCodeHash: readHash(raw.uniswapV2PairInitCodeHash, UNISWAP_V2_PAIR_INIT_CODE_HASH, `${p}.uniswapV2PairInitCodeHash`),
+    signer: readSigner(raw.signer, `${p}.signer`),
+  };
+}
+
+/** Validates a parsed policy document: `{ "agents": { "<agentId>": { ... } } }`. */
+export function parsePolicyConfig(json: unknown): PolicyConfig {
+  if (!isObject(json) || !isObject(json.agents)) fail('root', 'expected { "agents": { ... } }');
+  const agents = new Map<string, AgentPolicy>();
+  for (const [agentId, raw] of Object.entries(json.agents)) {
+    agents.set(agentId, readAgent(agentId, raw));
+  }
+  return agents;
+}
+
+export function loadPolicyConfigFile(path: string): PolicyConfig {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (err) {
+    throw new PolicyConfigError(`cannot read policy file ${path}: ${(err as Error).message}`);
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new PolicyConfigError(`policy file ${path} is not valid JSON`);
+  }
+  return parsePolicyConfig(json);
+}

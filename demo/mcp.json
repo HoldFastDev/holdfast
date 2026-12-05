@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "holdfast": {
+      "command": "node",
+      "args": ["${CLAUDE_PROJECT_DIR:-.}/dist/mcp/stdio.js"],
+      "env": {
+        "HOLDFAST_URL": "${HOLDFAST_URL:-http://localhost:8787/v1/rpc/demo-agent}",
+        "HOLDFAST_TOKEN": "${HOLDFAST_TOKEN:-}"
+      }
+    }
+  }
+}

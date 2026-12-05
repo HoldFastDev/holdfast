@@ -1,0 +1,22 @@
+# docker compose up -d --build
+# Put your policy in ./config/policies.json, keystores in ./keys, settings in .env.
+services:
+  firewall:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /app/data/firewall.db
+      POLICY_CONFIG_PATH: /app/config/policies.json
+    ports:
+      # Localhost only: put HTTPS (Caddy, nginx, a cloud load balancer) in front for remote access.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+      - ./keys:/app/keys:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true

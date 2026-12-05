@@ -1,0 +1,173 @@
+import { basename } from 'node:path';
+import type { Hono } from 'hono';
+import { createAdminHandler, loadDashboardAssets } from './admin/adminApi.js';
+import { createApp, type Readiness } from './app.js';
+import { createAgentAuthenticator } from './auth.js';
+import { config } from './config.js';
+import { ApprovalQueue } from './engine/approvalQueue.js';
+import { ApprovalService } from './engine/approvalService.js';
+import { FileCircuitBreaker, type CircuitBreaker } from './engine/circuitBreaker.js';
+import { loadPolicyConfigFile } from './engine/config.js';
+import { PolicyEngine } from './engine/policyEngine.js';
+import { createSimulationProvider } from './engine/simulator.js';
+import { SPEND_WINDOW_MS } from './engine/spendStore.js';
+import { microToUsd } from './engine/usd.js';
+import { log } from './logger.js';
+import { SlidingWindowRateLimiter } from './rateLimiter.js';
+import { createTelegramBot, registerTelegramHandlers, type TelegramRuntime } from './notifications/telegram.js';
+import { createRpcHandler } from './rpcHandler.js';
+import { loadAgentSigners, verifyAgentSigners } from './signer/load.js';
+import { loadDenylist } from './engine/threats.js';
+import { createPolicyEditor } from './admin/policyEditor.js';
+import { ManagedSigning } from './signer/managed.js';
+import { AuditLog } from './store/auditLog.js';
+import { openDatabase, type Database } from './store/sqlite.js';
+import { ApprovalHistory, SqliteCircuitBreaker, SqliteSpendStore } from './store/stores.js';
+import { forwardToUpstream } from './upstream.js';
+import { VERSION } from './version.js';
+
+export interface Runtime {
+  app: Hono;
+  telegram: TelegramRuntime | null;
+  queue: ApprovalQueue;
+  db: Database;
+  /** Proves remote signers (KMS, Turnkey) can sign for their agents. Call before serving. */
+  verifySigners(): Promise<void>;
+  /** Stops background timers (audit pruning). */
+  dispose(): void;
+}
+
+/** Builds the whole proxy from config. A missing/invalid policy or breaker file throws (fail closed). */
+export function buildRuntime(): Runtime {
+  const policies = loadPolicyConfigFile(config.policyConfigPath);
+  // Key isolation: agents with a `signer` never hold their own key; the firewall signs for them.
+  const signers = loadAgentSigners(policies);
+  const managed = new ManagedSigning({
+    signers,
+    chainIdFor: (agentId) => policies.get(agentId)?.chainId ?? 0,
+    forward: forwardToUpstream,
+  });
+
+  // Durable state: spend ledger, kill switch, audit trail, approval history.
+  const db = openDatabase(config.databasePath);
+  const audit = new AuditLog(db);
+  const history = new ApprovalHistory(db);
+  const interrupted = history.closeInterrupted();
+  if (interrupted > 0) log.warn('approvals.interrupted_by_restart', { count: interrupted, note: 'recorded as expired; nothing was broadcast' });
+  log.info('store.opened', { path: config.databasePath });
+  const pruneAudit = (): void => {
+    const removed = audit.prune(config.auditRetentionDays);
+    if (removed > 0) log.info('audit.pruned', { removed, retentionDays: config.auditRetentionDays });
+  };
+  pruneAudit();
+  const pruneTimer = setInterval(pruneAudit, 6 * 60 * 60 * 1000);
+  pruneTimer.unref();
+
+  const simulator = createSimulationProvider(config.simulation);
+  log.info('simulation.mode', { mode: config.simulation.mode });
+
+  const spendStore = new SqliteSpendStore(db);
+  // A configured denylist that can't be read stops startup (fail closed).
+  const threats = config.denylistPath ? loadDenylist(config.denylistPath, basename(config.denylistPath)) : undefined;
+  if (threats) log.info('threats.loaded', { source: threats.source, addresses: threats.denylist.size });
+  const engine = new PolicyEngine({ config: policies, spendStore, simulator, ...(threats ? { threats } : {}) });
+
+  // CIRCUIT_BREAKER_FILE is still honoured; otherwise frozen agents live in the database.
+  const breaker: CircuitBreaker = config.circuitBreakerFile ? new FileCircuitBreaker(config.circuitBreakerFile) : new SqliteCircuitBreaker(db);
+  log.info('circuit_breaker.mode', { store: config.circuitBreakerFile ? 'file' : 'database' });
+
+  const ownerIdFor = (agentId: string): string | null => {
+    const policy = policies.get(agentId);
+    return policy ? (policy.ownerTelegramId ?? config.ownerTelegramId) : null;
+  };
+
+  const telegram = config.telegramBotToken ? createTelegramBot(config.telegramBotToken) : null;
+  if (!telegram) {
+    log.warn('telegram.disabled', { reason: 'TELEGRAM_BOT_TOKEN unset; held requests will expire unanswered' });
+  } else {
+    const ownerless = [...policies.keys()].filter((id) => ownerIdFor(id) === null);
+    if (ownerless.length > 0) log.warn('telegram.agents_without_owner', { agents: ownerless });
+  }
+
+  const queue = new ApprovalQueue({ maxPendingPerAgent: config.maxPendingApprovalsPerAgent });
+  history.attach(queue);
+  const approvals = new ApprovalService({
+    queue,
+    breaker,
+    spend: engine,
+    forward: forwardToUpstream,
+    notifier: telegram?.notifier ?? null,
+    ownerIdFor,
+    audit,
+  });
+  if (telegram) registerTelegramHandlers(telegram.bot, approvals);
+
+  const authenticate = createAgentAuthenticator(policies);
+  const rpc = createRpcHandler({
+    evaluatePolicy: (request) => engine.evaluate(request),
+    forward: forwardToUpstream,
+    breaker,
+    approvals,
+    maxBatchSize: config.maxBatchSize,
+    isKnownAgent: (agentId) => policies.has(agentId),
+    authenticate,
+    rateLimiter: new SlidingWindowRateLimiter(config.interceptRateLimitPerMinute, 60_000),
+    managed,
+    audit,
+    revalidate: async (request) => {
+      if (request.kind !== 'transaction') return null;
+      const blocking = await engine.revalidate(request);
+      return blocking.length > 0 ? blocking.map((f) => f.message).join('; ') : null;
+    },
+  });
+
+  const admin = createAdminHandler({
+    tokenSha256: config.adminTokenSha256,
+    viewerTokenSha256: config.viewerTokenSha256,
+    policies: createPolicyEditor({ path: config.policyConfigPath, live: policies, audit }),
+    agents: () =>
+      [...policies].map(([agentId, p]) => ({
+        agentId,
+        address: p.agentAddress,
+        chainId: p.chainId,
+        managedKey: signers.has(agentId),
+        softLimitUsd: microToUsd(p.softLimitUsd),
+        dailyLimitUsd: microToUsd(p.dailyLimitUsd),
+      })),
+    spentTodayUsd: async (agentId) => microToUsd(await spendStore.getWindowTotal(agentId, Date.now(), SPEND_WINDOW_MS)),
+    breaker,
+    approvals,
+    history,
+    audit,
+    assets: loadDashboardAssets(),
+    version: VERSION,
+  });
+  if (config.adminTokenSha256) log.info('dashboard.enabled', { url: `http://localhost:${config.port}/dashboard` });
+  else log.warn('dashboard.disabled', { reason: 'ADMIN_TOKEN_SHA256 unset (npm run admin:token)' });
+
+  const readiness = async (): Promise<Readiness> => {
+    const checks: Record<string, string> = {};
+    try {
+      db.prepare('SELECT 1').get();
+      checks.database = 'ok';
+    } catch (err) {
+      checks.database = `error: ${(err as Error).message}`;
+    }
+    try {
+      const res = await forwardToUpstream({ jsonrpc: '2.0', id: 'readyz', method: 'eth_chainId', params: [] });
+      checks.upstream = 'result' in res ? 'ok' : `error: ${res.error.message}`;
+    } catch (err) {
+      checks.upstream = `error: ${(err as Error).message}`;
+    }
+    return { ok: Object.values(checks).every((v) => v === 'ok'), checks };
+  };
+
+  return {
+    app: createApp({ rpc, approvals, maxBodyBytes: config.maxBodyBytes, authenticate, admin, readiness, trustProxy: config.trustProxy, version: VERSION }),
+    telegram,
+    queue,
+    db,
+    verifySigners: () => verifyAgentSigners(signers),
+    dispose: () => clearInterval(pruneTimer),
+  };
+}
