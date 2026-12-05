@@ -2,6 +2,8 @@
 
 **The transaction firewall for AI agents that hold crypto.**
 
+[Website](https://holdfastdev.github.io/holdfast/) · [Demo video](https://holdfastdev.github.io/holdfast/#demo) · [Quick start](#quick-start) · [Security review](AUDIT.md)
+
 An AI agent with a wallet can be talked into sending money: a poisoned web page, a token name, a
 reply on X. Prompt filters don't stop it, because the attack is just text. Holdfast sits
 between the agent and the chain and checks what every transaction actually *does* before it is
