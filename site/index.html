@@ -36,6 +36,7 @@
   --sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
   --measure:62ch;
+  color-scheme:dark;
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
@@ -178,8 +179,12 @@ h2{margin:0 0 18px;font-size:clamp(30px,3.6vw,44px);line-height:1.08;letter-spac
 .card p{margin:0 0 18px;color:var(--soft);font-size:15.5px}
 pre{
   margin:0;padding:16px 18px;border-radius:12px;background:#05080f;border:1px solid rgba(255,255,255,.07);
-  font-size:13.5px;line-height:1.65;color:#d6dcea;overflow-x:auto;white-space:pre;
+  font-size:13px;line-height:1.65;color:#d6dcea;overflow-x:auto;white-space:pre;
+  scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent;
 }
+pre::-webkit-scrollbar{height:6px}
+pre::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:3px}
+pre::-webkit-scrollbar-track{background:transparent}
 pre .c{color:#5f6b85}
 pre .s{color:#99f6e4}
 pre .k{color:var(--lavender)}
@@ -363,7 +368,7 @@ footer a:hover{color:#fff}
         <h3>MCP agents</h3>
         <p>Claude Code, Cursor, Claude Desktop and other MCP clients get wallet tools in one command.</p>
 <pre><span class="k">claude</span> mcp add --transport stdio \
-  --env HOLDFAST_URL=<span class="s">http://localhost:8787/v1/rpc/my-agent</span> \
+  --env HOLDFAST_URL=<span class="s">http://localhost:8787/v1/rpc/bot</span> \
   holdfast -- node dist/mcp/stdio.js</pre>
       </div>
       <div class="card">
@@ -372,7 +377,7 @@ footer a:hover{color:#fff}
 <pre><span class="k">const</span> wallet = createWalletClient({
   account: <span class="s">'0xYourAgentAddress'</span>, <span class="c">// no key</span>
   chain: mainnet,
-  transport: http(<span class="s">'http://localhost:8787/v1/rpc/my-agent'</span>),
+  transport: http(<span class="s">'http://localhost:8787/v1/rpc/bot'</span>),
 });</pre>
       </div>
     </div>
