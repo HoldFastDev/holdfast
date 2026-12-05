@@ -23,7 +23,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
-    "demo:fork": "anvil --fork-url ${MAINNET_RPC_URL:?set MAINNET_RPC_URL to an Ethereum mainnet RPC} --chain-id 1",
+    "demo:fork": "tsx demo/fork.ts",
     "demo:setup": "tsx demo/setup-fork.ts",
     "demo:attack": "tsx demo/attack.ts",
     "keys:new": "tsx scripts/keystore.ts new",
