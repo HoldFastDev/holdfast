@@ -113,6 +113,10 @@ export function buildRuntime(): Runtime {
     authenticate,
     rateLimiter: new SlidingWindowRateLimiter(config.interceptRateLimitPerMinute, 60_000),
     managed,
+    signIn: (agentId) => {
+      const p = policies.get(agentId);
+      return p ? { domains: p.signInDomains, chainId: p.chainId, address: p.agentAddress, maxLifetimeSec: p.maxSignatureLifetimeSec } : null;
+    },
     audit,
     revalidate: async (request) => {
       if (request.kind !== 'transaction') return null;

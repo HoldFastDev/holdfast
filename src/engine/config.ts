@@ -41,6 +41,11 @@ export interface AgentPolicy {
   tokens: ReadonlyMap<AddressKey, TokenPolicy>;
   /** Non-permit EIP-712 primary types the agent may sign without review. */
   allowedTypedDataPrimaryTypes: ReadonlySet<string>;
+  /**
+   * Sites the agent may sign in to with Sign-In with Ethereum (EIP-4361) via personal_sign,
+   * as lowercase hosts (`app.example.com`, optionally `:port`). Empty: personal_sign is refused.
+   */
+  signInDomains: ReadonlySet<string>;
   /** Micro-USD. */
   maxSingleApprovalUsd: bigint;
   softLimitUsd: bigint;
@@ -66,6 +71,9 @@ export interface AgentPolicy {
   /** Firewall-held key (key isolation). null = the agent signs its own transactions. */
   signer: SignerSpec | null;
 }
+
+/** A host with an optional port: what EIP-4361 calls the domain. */
+const SIGN_IN_HOST = /^(?=.{1,253}(?::\d{1,5})?$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(?::\d{1,5})?$/;
 
 /** Uniswap V3 canonical factory (Ethereum, Arbitrum, Optimism, Polygon) and pool init code hash. */
 export const UNISWAP_V3_FACTORY: Address = '0x1F98431c8aD98523631AE4a59f267346ea31F984';
@@ -248,6 +256,11 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     fail(`${p}.allowedTypedDataPrimaryTypes`, 'must be an array of strings');
   }
 
+  const signInDomains = raw.signInDomains ?? [];
+  if (!Array.isArray(signInDomains) || !signInDomains.every((d) => typeof d === 'string' && SIGN_IN_HOST.test(d))) {
+    fail(`${p}.signInDomains`, 'must be an array of hosts such as "app.example.com" or "localhost:3000" (no scheme or path)');
+  }
+
   return {
     agentId,
     chainId,
@@ -264,6 +277,7 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     nativePrice: readFixed(raw.nativeUsdPrice, PRICE_DECIMALS, `${p}.nativeUsdPrice`, { positive: true }),
     tokens: readTokens(raw.tokens, `${p}.tokens`),
     allowedTypedDataPrimaryTypes: new Set(primaryTypes as string[]),
+    signInDomains: new Set((signInDomains as string[]).map((d) => d.toLowerCase())),
     maxSingleApprovalUsd: readFixed(raw.maxSingleApprovalUsd, USD_DECIMALS, `${p}.maxSingleApprovalUsd`),
     softLimitUsd,
     dailyLimitUsd,

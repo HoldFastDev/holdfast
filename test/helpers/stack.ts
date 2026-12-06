@@ -135,6 +135,10 @@ export function buildStack(
     maxBatchSize: 10,
     isKnownAgent: (id) => config.has(id),
     managed,
+    signIn: (id) => {
+      const p = config.get(id);
+      return p ? { domains: p.signInDomains, chainId: p.chainId, address: p.agentAddress, maxLifetimeSec: p.maxSignatureLifetimeSec } : null;
+    },
     audit,
   });
   const admin = createAdminHandler({

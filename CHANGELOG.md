@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0
+
+Found by running Holdfast through [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench),
+an open set of 47 attack and control cases for anything that signs for an AI agent.
+
+- **Swaps into unlisted tokens are refused.** A swap's output token must be in `allowedContracts`
+  or `tokens`. Before, a swap into an unknown token went to the owner for approval, which is how
+  agents get talked into buying worthless coins. A listed but unpriced token still goes to the owner.
+- **Wrapping ETH works.** WETH `deposit()` and `withdraw()` on the configured `wrappedNative` are
+  recognised and allowed; before, they were held as unknown calls.
+- **Sign-In with Ethereum.** `signInDomains` lets an agent sign EIP-4361 login messages for the
+  sites listed, and nothing else: the message must name this agent, this chain and a listed site,
+  its URI must be on that site over https, and it must be issued now. `personal_sign` stays
+  refused for every other message and for agents without `signInDomains`. Remote signers sign the
+  EIP-191 digest only.
+- `scripts/bench-server.ts` (`npm run bench:server`) serves Holdfast's request pipeline for the
+  benchmark, against a local fork with simulation or a stub chain without it.
+
 ## 0.9.0
 
 - **Remote signers:** `awsKms` and `turnkey`. The key never touches Holdfast: only the 32-byte

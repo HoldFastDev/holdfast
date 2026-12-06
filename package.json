@@ -1,6 +1,6 @@
 {
   "name": "holdfast",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Holdfast: the transaction firewall for AI agents that hold crypto. Decodes, simulates and policy-checks every transaction, holds the key, and asks the owner before anything large.",
   "type": "module",
@@ -31,7 +31,8 @@
     "keys:address": "tsx scripts/keystore.ts address",
     "admin:token": "tsx scripts/admin-token.ts",
     "mcp": "tsx src/mcp/stdio.ts",
-    "threats:update": "tsx scripts/threats-update.ts"
+    "threats:update": "tsx scripts/threats-update.ts",
+    "bench:server": "tsx --env-file=.env scripts/bench-server.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
