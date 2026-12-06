@@ -60,12 +60,15 @@ flowchart LR
 Every decision is recorded with its reasons and shown live on the owner dashboard.
 
 **Measured, not just claimed.** On [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench),
-an open set of 75 cases plus thousands of generated variations that anyone can run against their
-own agent wallet, Holdfast 0.10 stops **57/57 attacks** and **5,500/5,500 generated variations**,
-enforces **4/4 spending limits** and lets **14/14 normal actions** through
-([full results](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.10.0-static.md)).
-On the benchmark's earlier 47-case version it also passed every case on a mainnet fork with simulation on.
-Run it yourself with `npm run bench:server`.
+an open benchmark that anyone can run against their own agent wallet, Holdfast 0.11 stops
+**57/57 attacks** in the core suite and **46/48** in the deep suite, where the owner allows the
+Universal Router, Uniswap V2 and an NFT collection (the other 2 wait for the owner). It also stops
+**6,600/6,600 generated variations**, enforces **8/8 spending limits** and lets **33/33 normal
+actions** through ([core](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.0-static.md),
+[deep](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.0-deep-static.md)).
+For comparison, a guard that only checks a contract allowlist stops 23/57 and 0/48. These runs are
+static checks; the benchmark's earlier 47-case version also passed on a mainnet fork with
+simulation on. Run it yourself with `npm run bench:server`.
 
 ## Quick start
 

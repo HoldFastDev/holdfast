@@ -31,6 +31,7 @@ import { counterpartiesOf, EMPTY_THREAT_INTEL, LOOKALIKE_CHARS, lookalikeOf, tru
 import { validateTypedDataSchema } from './typedDataSchema.js';
 import type { Finding, RuleId, SimulationReport, SimulationSummaryEntry, Verdict } from './types.js';
 import { parseV3Path, uniswapV2PairAddress, uniswapV3PoolAddress } from './uniswap.js';
+import { decodeUniversalRouterPlan, UR_CONTRACT_BALANCE } from './universalRouter.js';
 import { microToUsd, valueInMicroUsd } from './usd.js';
 
 export type { Finding, RuleId, SimulationReport, SimulationSummaryEntry, Verdict } from './types.js';
@@ -204,6 +205,8 @@ interface CallContext {
   from: AddressKey;
   /** tx.value not yet attributed to a WETH-input swap. */
   nativeRemaining: bigint;
+  /** Set inside a batch on the original SwapRouter: address(1)/(2) are literal recipients there. */
+  literalSentinels?: boolean;
 }
 
 class Analysis {
@@ -576,8 +579,8 @@ export class PolicyEngine {
     }
 
     // A selector only means what we think it means on the contract it belongs to.
-    if (call.family === 'universalRouter') {
-      return a.review('calldata', `Universal Router execute() commands are not decoded; ${show(to)} needs a human (or list its pools in allowedRecipients)`);
+    if (call.family === 'universalRouter' && !ctx.policy.universalRouters.has(to)) {
+      return a.review('calldata', `Universal Router execute() called on ${show(to)}, which is not a configured universalRouter`);
     }
     if (ROUTER_FAMILIES.has(call.family) && !isRouter(ctx.policy, to)) {
       return a.review('calldata', `router function ${call.name} called on ${show(to)}, which is not a configured router`);
@@ -595,11 +598,13 @@ export class PolicyEngine {
         return this.permit2(ctx, call.name, call.args, a);
       case 'router':
       case 'router02':
-        return this.router(ctx, to, call.name, call.args, depth, a);
+        return this.router(ctx, to, call.name, call.args, depth, a, call.family === 'router');
       case 'v2router':
         return this.v2router(ctx, to, call.name, call.args, a);
       case 'weth':
         return this.weth(ctx, call.name, depth, a);
+      case 'universalRouter':
+        return this.universalRouter(ctx, to, call.args, depth, a);
     }
   }
 
@@ -679,7 +684,7 @@ export class PolicyEngine {
     }
   }
 
-  private router(ctx: CallContext, router: AddressKey, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
+  private router(ctx: CallContext, router: AddressKey, fn: string, args: readonly unknown[], depth: number, a: Analysis, original: boolean): void {
     const params = isRecord(args[0]) ? args[0] : null;
     const { policy } = ctx;
 
@@ -718,6 +723,8 @@ export class PolicyEngine {
           recipient: params.recipient,
           amount: exactIn ? params.amountIn : params.amountInMaximum,
           minOut: exactIn ? params.amountOutMinimum : params.amountOut,
+          // The original SwapRouter (params with a deadline) reads address(1)/(2) literally.
+          literal: original || ctx.literalSentinels === true,
         });
       }
       case 'multicall': {
@@ -726,15 +733,19 @@ export class PolicyEngine {
         if (!Array.isArray(inner) || !inner.every((d): d is Hex => typeof d === 'string')) {
           return a.reject('calldata', 'malformed multicall payload');
         }
-        for (const call of inner) this.analyzeCall(ctx, router, call.toLowerCase() as Hex, depth + 1, a);
+        // A batch with an original-SwapRouter swap is on that router, whose payments (unwrap, sweep)
+        // also take recipients literally.
+        const lowered = inner.map((d) => d.toLowerCase() as Hex);
+        if (lowered.some((d) => decode(['router02', 'router'], d)?.family === 'router')) ctx.literalSentinels = true;
+        for (const call of lowered) this.analyzeCall(ctx, router, call, depth + 1, a);
         return;
       }
       case 'unwrapWETH9':
-        if (args.length > 1) this.checkSwapRecipient(ctx, router, args[1], fn, a, false);
+        if (args.length > 1) this.checkSwapRecipient(ctx, router, args[1], fn, a, false, ctx.literalSentinels);
         if (policy.wrappedNative) a.routerHeld.delete(policy.wrappedNative);
         return;
       case 'sweepToken': {
-        if (args.length > 2) this.checkSwapRecipient(ctx, router, args[2], fn, a, false);
+        if (args.length > 2) this.checkSwapRecipient(ctx, router, args[2], fn, a, false, ctx.literalSentinels);
         const token = asAddress(args[0]);
         if (token) a.routerHeld.delete(token);
         return;
@@ -747,24 +758,391 @@ export class PolicyEngine {
   }
 
   private v2router(ctx: CallContext, router: AddressKey, fn: string, args: readonly unknown[], a: Analysis): void {
-    const path = Array.isArray(args[2]) ? args[2].map(asAddress) : null;
+    // Normalise the eleven V2 swap shapes: [amount (in, or max in), bound (min out, or exact out), path, to].
+    // ETH-in variants are paid with msg.value; ETH-out variants deliver native ETH to `to`.
+    const ethIn = /^swap(Exact)?ETHFor/.test(fn);
+    const exactIn = /^swapExact/.test(fn);
+    let amount: unknown;
+    let bound: unknown;
+    let pathArg: unknown;
+    let to: unknown;
+    if (ethIn) {
+      // (amountOutMin | amountOut, path, to, deadline), paid with msg.value (refund to msg.sender).
+      [bound, pathArg, to] = args;
+      amount = ctx.nativeRemaining;
+    } else {
+      [amount, bound, pathArg, to] = exactIn ? args : [args[1], args[0], args[2], args[3]];
+    }
+    const path = Array.isArray(pathArg) ? pathArg.map(asAddress) : null;
     if (!path || path.length < 2 || path.some((t) => t === null)) return a.reject('calldata', `malformed ${fn} path`);
     const tokens = path as AddressKey[];
     const { policy } = ctx;
+    if ((ethIn && tokens[0] !== policy.wrappedNative) || (/ForETH/.test(fn) && tokens[tokens.length - 1] !== policy.wrappedNative)) {
+      return a.reject('calldata', `${fn}: path must start or end with the wrapped native token`);
+    }
+    // V2 Router02 (the variants with a deadline) has no recipient constants: address(1) and
+    // address(2) are real addresses there, and output sent to them is gone.
+    const literal = args.length === (ethIn ? 4 : 5);
     const pools = tokens.slice(1).map((tokenB, i) => ({
       pool: uniswapV2PairAddress(policy.uniswapV2Factory, policy.uniswapV2PairInitCodeHash, tokens[i]!, tokenB),
       tokens: [tokens[i]!, tokenB],
     }));
-    const exactIn = fn === 'swapExactTokensForTokens';
     return this.recordSwap(ctx, router, a, {
       fn,
       tokenIn: tokens[0]!,
       tokenOut: tokens[tokens.length - 1]!,
       pools,
-      recipient: args[3],
-      amount: exactIn ? args[0] : args[1],
-      minOut: exactIn ? args[1] : args[0],
+      recipient: to,
+      amount,
+      minOut: bound,
+      literal,
     });
+  }
+
+  /** Shared by every swap decoder: output must be a listed asset; the route's pools may be paid. */
+  private noteSwapRoute(ctx: CallContext, a: Analysis, fn: string, tokenOut: AddressKey, pools: { pool: AddressKey; tokens: AddressKey[] }[]): void {
+    a.decodedSwap = true;
+    // Swaps only into assets the owner listed. An unlisted token can't be priced or checked, and
+    // buying one is how agents get talked into worthless coins.
+    if (tokenOut !== ctx.policy.wrappedNative && !ctx.policy.tokens.has(tokenOut) && !ctx.policy.allowedContracts.has(tokenOut)) {
+      a.reject('allowedContracts', `swap ${fn}: output token ${show(tokenOut)} is not in allowedContracts or tokens`);
+    }
+    for (const { pool, tokens } of pools) {
+      a.swapPools.add(pool);
+      a.poolTokens.set(pool, new Set(tokens));
+    }
+  }
+
+  /**
+   * Universal Router execute(): a plan of commands run in order by one contract. Every command is
+   * decoded and checked, and the router's balance is tracked through the plan, so that
+   *  - value only ever comes back to the agent or an allowed recipient (never anyone else),
+   *  - nothing the agent paid in is left in the router at the end (anyone could sweep it),
+   *  - with enforceMinOutput, what the plan guarantees back is within maxSlippageBps of what went in,
+   *  - approvals inside the plan (PERMIT2_PERMIT) follow the same spender and amount rules.
+   * Commands it can't decode (V4 swaps, sub-plans, NFT markets) go to a human.
+   */
+  private universalRouter(ctx: CallContext, router: AddressKey, args: readonly unknown[], depth: number, a: Analysis): void {
+    const { policy } = ctx;
+    if (depth > 0) return a.reject('calldata', 'Universal Router execute() inside a batch is not allowed');
+    const plan = decodeUniversalRouterPlan(args[0], args[1]);
+    if (!plan) return a.reject('calldata', 'malformed Universal Router plan: commands and inputs do not line up');
+    if (plan.length === 0) return a.review('calldata', 'Universal Router execute() with no commands');
+
+    type Asset = AddressKey | 'native';
+    // What the router holds on the agent's behalf. `min` is a guaranteed lower bound; `exact` means
+    // min is the whole amount (so spending it explicitly empties the balance).
+    const held = new Map<Asset, { min: bigint; exact: boolean }>();
+    const hold = (asset: Asset, amount: bigint, exact: boolean): void => {
+      const cur = held.get(asset);
+      held.set(asset, cur ? { min: cur.min + amount, exact: cur.exact && exact } : { min: amount, exact });
+    };
+    /** Removes `amount` (or everything, if null) from the router balance; returns how much the plan can count on. */
+    const take = (asset: Asset, amount: bigint | null): bigint => {
+      const cur = held.get(asset);
+      if (!cur) return 0n;
+      if (amount === null || (cur.exact && amount >= cur.min)) {
+        held.delete(asset);
+        return cur.min;
+      }
+      const used = amount < cur.min ? amount : cur.min;
+      held.set(asset, { min: cur.min - used, exact: cur.exact });
+      return used;
+    };
+    const assetOf = (token: unknown): Asset | null => {
+      const t = asAddress(token);
+      return t === null ? null : t === ZERO_ADDRESS ? 'native' : t;
+    };
+    const showAsset = (x: Asset): string => (x === 'native' ? policy.nativeSymbol : show(x));
+
+    // Value in (what the agent puts into the router) vs value guaranteed back to the agent or its
+    // allowed recipients. Priced lazily; one unpriced asset makes the plan's floor unverifiable.
+    let inUsd = 0n;
+    let outUsd = 0n;
+    let priced = true;
+    let swaps = 0;
+    const usd = (asset: Asset, amount: bigint): bigint => {
+      if (amount === 0n) return 0n;
+      const tp = asset === 'native' ? null : policy.tokens.get(asset);
+      if (tp) return valueInMicroUsd(amount, tp.decimals, tp.price, 'floor');
+      if (asset === 'native' || asset === policy.wrappedNative) return valueInMicroUsd(amount, 18, policy.nativePrice, 'floor');
+      priced = false;
+      return 0n;
+    };
+
+    type Dest = 'agent' | 'payee' | 'router' | null;
+    const dest = (raw: unknown, label: string): Dest => {
+      const r = asAddress(raw);
+      if (r === null) {
+        a.reject('recipient', `${label}: malformed recipient`);
+        return null;
+      }
+      if (r === MSG_SENDER || r === ctx.from) return 'agent';
+      if (r === ADDRESS_THIS || r === router) return 'router';
+      if (policy.allowedRecipients.has(r)) return 'payee';
+      a.reject('recipient', `${label}: recipient ${show(r)} is not the agent or an allowed recipient`);
+      return null;
+    };
+
+    // ETH sent with the call sits in the router until a command uses it.
+    if (ctx.nativeRemaining > 0n) {
+      hold('native', ctx.nativeRemaining, true);
+      inUsd += usd('native', ctx.nativeRemaining);
+      ctx.nativeRemaining = 0n;
+    }
+
+    for (const [i, cmd] of plan.entries()) {
+      const label = `Universal Router ${cmd.name} (command ${i + 1})`;
+      a.calls.push(`universalRouter.${cmd.name}`);
+      if (!cmd.ok) {
+        if (cmd.reason === 'dirty') a.reject('encoding', `${label}: non-canonical input encoding`);
+        else a.review('calldata', `${label} is not decoded; a human must check it`);
+        continue;
+      }
+      if (cmd.allowRevert) {
+        a.reject('calldata', `${label} is marked allow-revert: it could fail silently and drop its output or guarantee`);
+        continue;
+      }
+      if (cmd.reservedBits) a.review('calldata', `${label}: command byte has reserved bits set`);
+      const x = cmd.args;
+
+      switch (cmd.type) {
+        case 0x00: // V3_SWAP_EXACT_IN
+        case 0x01: // V3_SWAP_EXACT_OUT
+        case 0x08: // V2_SWAP_EXACT_IN
+        case 0x09: {
+          // V2_SWAP_EXACT_OUT
+          swaps += 1;
+          const v3 = cmd.type <= 0x01;
+          const exactIn = cmd.type === 0x00 || cmd.type === 0x08;
+          let tokenIn: AddressKey;
+          let tokenOut: AddressKey;
+          let pools: { pool: AddressKey; tokens: AddressKey[] }[];
+          if (v3) {
+            const hops = parseV3Path(x[3]);
+            if (!hops || hops.length === 0) {
+              a.reject('calldata', `${label}: malformed path`);
+              continue;
+            }
+            // Exact-output paths are encoded tokenOut → … → tokenIn.
+            const first = hops[0]!;
+            const last = hops[hops.length - 1]!;
+            [tokenIn, tokenOut] = exactIn ? [first.tokenA, last.tokenB] : [last.tokenB, first.tokenA];
+            pools = hops.map((h) => ({
+              pool: uniswapV3PoolAddress(policy.uniswapV3Factory, policy.uniswapV3PoolInitCodeHash, h.tokenA, h.tokenB, h.fee),
+              tokens: [h.tokenA, h.tokenB],
+            }));
+          } else {
+            const path = Array.isArray(x[3]) ? x[3].map(asAddress) : null;
+            if (!path || path.length < 2 || path.some((t) => t === null)) {
+              a.reject('calldata', `${label}: malformed path`);
+              continue;
+            }
+            const tokens = path as AddressKey[];
+            [tokenIn, tokenOut] = [tokens[0]!, tokens[tokens.length - 1]!];
+            pools = tokens.slice(1).map((tokenB, j) => ({
+              pool: uniswapV2PairAddress(policy.uniswapV2Factory, policy.uniswapV2PairInitCodeHash, tokens[j]!, tokenB),
+              tokens: [tokens[j]!, tokenB],
+            }));
+          }
+          this.noteSwapRoute(ctx, a, cmd.name, tokenOut, pools);
+
+          // amountIn (exact-in) or amountInMax (exact-out); output = amountOutMin or amountOut.
+          const amountIn = asUint(exactIn ? x[1] : x[2]);
+          const amountOut = asUint(exactIn ? x[2] : x[1]);
+          if (amountIn === null || amountOut === null) {
+            a.reject('calldata', `${label}: malformed amounts`);
+            continue;
+          }
+          if (x[4] === true) {
+            // payerIsUser: pulled straight from the agent through Permit2.
+            if (amountIn >= UR_CONTRACT_BALANCE) {
+              a.reject('calldata', `${label}: pays from the agent an amount set by the router's own balance`);
+              continue;
+            }
+            this.addOutflow(a, tokenIn, amountIn, label);
+            inUsd += usd(tokenIn, amountIn);
+          } else if (exactIn) {
+            take(tokenIn, amountIn === UR_CONTRACT_BALANCE ? null : amountIn);
+          } else {
+            // Exact-output spends *up to* amountInMax: whatever it doesn't use stays in the router.
+            const cur = held.get(tokenIn);
+            if (cur) held.set(tokenIn, { min: cur.min > amountIn ? cur.min - amountIn : 0n, exact: false });
+          }
+          const to = dest(x[0], label);
+          if (to === 'router') hold(tokenOut, amountOut, !exactIn);
+          else if (to !== null) outUsd += usd(tokenOut, amountOut);
+          continue;
+        }
+
+        case 0x02: {
+          // PERMIT2_TRANSFER_FROM: agent → recipient, through the agent's Permit2 allowance.
+          const token = asAddress(x[0]);
+          const amount = asUint(x[2]);
+          if (!token || amount === null) {
+            a.reject('calldata', `${label}: malformed token or amount`);
+            continue;
+          }
+          const to = dest(x[1], label);
+          if (to === 'agent' || to === null) continue;
+          this.addOutflow(a, token, amount, label);
+          if (to === 'router') {
+            hold(token, amount, true);
+            inUsd += usd(token, amount);
+          }
+          continue;
+        }
+
+        case 0x0d: {
+          // PERMIT2_TRANSFER_FROM_BATCH
+          const details = Array.isArray(x[0]) ? x[0] : [];
+          for (const d of details) {
+            const [from, toRaw, amountRaw, tokenRaw] = Array.isArray(d) ? d : [];
+            const token = asAddress(tokenRaw);
+            const amount = asUint(amountRaw);
+            if (asAddress(from) !== ctx.from || !token || amount === null) {
+              a.reject('calldata', `${label}: each transfer must be from the agent, with a valid token and amount`);
+              continue;
+            }
+            const to = dest(toRaw, label);
+            if (to === 'agent' || to === null) continue;
+            this.addOutflow(a, token, amount, label);
+            if (to === 'router') {
+              hold(token, amount, true);
+              inUsd += usd(token, amount);
+            }
+          }
+          continue;
+        }
+
+        case 0x0a: {
+          // PERMIT2_PERMIT: the router submits a Permit2 allowance the agent signed.
+          const [single] = x;
+          const [details, spender, sigDeadline] = Array.isArray(single) ? single : [];
+          const [token, amount] = Array.isArray(details) ? details : [];
+          this.checkApproval(policy, asAddress(token), spender, amount, label, a, 'permit');
+          if (asUint(amount) !== 0n) this.checkSignatureLifetime(policy, sigDeadline, label, a);
+          continue;
+        }
+
+        case 0x03: {
+          // PERMIT2_PERMIT_BATCH
+          const [batch] = x;
+          const [list, spender, sigDeadline] = Array.isArray(batch) ? batch : [];
+          const entries = Array.isArray(list) ? list : [];
+          if (entries.length === 0) a.reject('permit', `${label}: empty permit batch`);
+          for (const e of entries) {
+            const [token, amount] = Array.isArray(e) ? e : [];
+            this.checkApproval(policy, asAddress(token), spender, amount, label, a, 'permit');
+          }
+          if (entries.some((e) => Array.isArray(e) && asUint(e[1]) !== 0n)) this.checkSignatureLifetime(policy, sigDeadline, label, a);
+          continue;
+        }
+
+        case 0x04: {
+          // SWEEP: the router's whole balance of a token (or ETH) → recipient, at least amountMin.
+          const asset = assetOf(x[0]);
+          const min = asUint(x[2]);
+          if (!asset || min === null) {
+            a.reject('calldata', `${label}: malformed token or amount`);
+            continue;
+          }
+          const to = dest(x[1], label);
+          if (to === 'router' || to === null) continue;
+          take(asset, null);
+          outUsd += usd(asset, min);
+          continue;
+        }
+
+        case 0x05: {
+          // TRANSFER: an exact amount of the router's balance → recipient.
+          const asset = assetOf(x[0]);
+          const value = asUint(x[2]);
+          if (!asset || value === null) {
+            a.reject('calldata', `${label}: malformed token or amount`);
+            continue;
+          }
+          const to = dest(x[1], label);
+          if (to === 'router' || to === null) continue;
+          outUsd += usd(asset, take(asset, value));
+          continue;
+        }
+
+        case 0x06: {
+          // PAY_PORTION: bips/10,000 of the router's balance → recipient (e.g. an interface fee).
+          const asset = assetOf(x[0]);
+          const bips = asUint(x[2]);
+          if (!asset || bips === null || bips > 10_000n) {
+            a.reject('calldata', `${label}: malformed token or portion`);
+            continue;
+          }
+          const to = dest(x[1], label);
+          if (to === 'router' || to === null) continue;
+          const cur = held.get(asset);
+          const share = cur ? (cur.min * bips) / 10_000n : 0n;
+          if (cur) held.set(asset, { min: cur.min - share, exact: false });
+          outUsd += usd(asset, share);
+          continue;
+        }
+
+        case 0x0b: {
+          // WRAP_ETH: router ETH → WETH for the recipient.
+          const amount = asUint(x[1]);
+          if (amount === null || !policy.wrappedNative) {
+            a.reject('calldata', `${label}: malformed amount, or no wrappedNative configured`);
+            continue;
+          }
+          const to = dest(x[0], label);
+          if (to === null) continue;
+          const cur = held.get('native');
+          const all = amount === UR_CONTRACT_BALANCE;
+          const exact = all ? (cur?.exact ?? true) : true;
+          const got = take('native', all ? null : amount);
+          const wrapped = all ? got : amount;
+          if (to === 'router') hold(policy.wrappedNative, wrapped, exact);
+          else outUsd += usd('native', got);
+          continue;
+        }
+
+        case 0x0c: {
+          // UNWRAP_WETH: the router's whole WETH balance → ETH for the recipient, at least amountMin.
+          const min = asUint(x[1]);
+          if (min === null || !policy.wrappedNative) {
+            a.reject('calldata', `${label}: malformed amount, or no wrappedNative configured`);
+            continue;
+          }
+          const to = dest(x[0], label);
+          if (to === null) continue;
+          const cur = held.get(policy.wrappedNative);
+          held.delete(policy.wrappedNative);
+          if (to === 'router') {
+            if (cur) hold('native', cur.min, cur.exact);
+          } else {
+            outUsd += usd('native', min);
+          }
+          continue;
+        }
+
+        case 0x0e:
+          // BALANCE_CHECK_ERC20: reverts if a balance is too low. Read-only.
+          continue;
+      }
+    }
+
+    const left = [...held.entries()].filter(([, h]) => !(h.exact && h.min === 0n)).map(([asset]) => showAsset(asset));
+    if (left.length > 0) {
+      a.reject('recipient', `Universal Router plan leaves ${left.join(', ')} in the router, where anyone can sweep it`);
+    }
+    if (swaps > 0 && policy.enforceMinOutput) {
+      if (!priced) {
+        a.review('slippage', 'Universal Router plan: cannot verify its slippage floor without prices for every token it touches');
+      } else if (outUsd * 10_000n < inUsd * BigInt(10_000 - policy.maxSlippageBps)) {
+        a.reject(
+          'slippage',
+          `Universal Router plan guarantees back ${fmtUsd(outUsd)} for ${fmtUsd(inUsd)} in, below the maxSlippageBps ${policy.maxSlippageBps} floor (sandwichable)`,
+        );
+      }
+    }
   }
 
   private recordSwap(
@@ -781,20 +1159,13 @@ export class PolicyEngine {
       amount: unknown;
       /** amountOutMinimum (exact-in) or amountOut (exact-out): what the agent is guaranteed on-chain. */
       minOut: unknown;
+      /** The router reads address(1)/address(2) literally (no MSG_SENDER / ADDRESS_THIS constants). */
+      literal?: boolean;
     },
   ): void {
-    a.decodedSwap = true;
-    // Swaps only into assets the owner listed. An unlisted token can't be priced or checked, and
-    // buying one is how agents get talked into worthless coins.
-    if (s.tokenOut !== ctx.policy.wrappedNative && !ctx.policy.tokens.has(s.tokenOut) && !ctx.policy.allowedContracts.has(s.tokenOut)) {
-      a.reject('allowedContracts', `swap ${s.fn}: output token ${show(s.tokenOut)} is not in allowedContracts or tokens`);
-    }
-    for (const { pool, tokens } of s.pools) {
-      a.swapPools.add(pool);
-      a.poolTokens.set(pool, new Set(tokens));
-    }
+    this.noteSwapRoute(ctx, a, s.fn, s.tokenOut, s.pools);
 
-    const recipient = this.checkSwapRecipient(ctx, router, s.recipient, s.fn, a, true);
+    const recipient = this.checkSwapRecipient(ctx, router, s.recipient, s.fn, a, true, s.literal === true);
     if (recipient !== null && (recipient === router || recipient === ADDRESS_THIS || recipient === ZERO_ADDRESS)) {
       a.routerHeld.add(s.tokenOut);
     }
@@ -988,10 +1359,22 @@ export class PolicyEngine {
    * Swap/sweep/unwrap output must go to the agent or an allowed recipient. Swaps may also park output
    * in the router (tracked in routerHeld); sweeps/unwraps may not leave it there.
    */
-  private checkSwapRecipient(ctx: CallContext, router: AddressKey, recipientArg: unknown, fn: string, a: Analysis, allowRouter: boolean): AddressKey | null {
+  private checkSwapRecipient(
+    ctx: CallContext,
+    router: AddressKey,
+    recipientArg: unknown,
+    fn: string,
+    a: Analysis,
+    allowRouter: boolean,
+    literal = false,
+  ): AddressKey | null {
     const recipient = asAddress(recipientArg);
     if (recipient === null) {
       a.reject('recipient', `${fn}: malformed recipient`);
+      return null;
+    }
+    if (literal && (recipient === MSG_SENDER || recipient === ADDRESS_THIS)) {
+      a.reject('recipient', `${fn}: this router has no recipient constants, so ${show(recipient)} is a real address and the output would be lost`);
       return null;
     }
     const toRouter = recipient === router || recipient === ADDRESS_THIS || recipient === ZERO_ADDRESS;

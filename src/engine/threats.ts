@@ -86,7 +86,7 @@ export function counterpartiesOf(req: { to: string | null; data?: Hex; typedData
 /** Every address the owner has said this agent may deal with. */
 export function trustedAddresses(policy: AgentPolicy): Set<AddressKey> {
   const s = new Set<AddressKey>([addressKey(policy.agentAddress), ...policy.allowedContracts, ...policy.allowedRecipients, ...policy.whitelistedSpenders]);
-  for (const r of [...policy.uniswapV3Routers, ...policy.uniswapV2Routers]) s.add(r);
+  for (const r of [...policy.uniswapV3Routers, ...policy.uniswapV2Routers, ...policy.universalRouters]) s.add(r);
   for (const t of policy.tokens.keys()) s.add(t);
   s.add(policy.permit2);
   if (policy.wrappedNative) s.add(policy.wrappedNative);

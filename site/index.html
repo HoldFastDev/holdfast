@@ -176,6 +176,7 @@ h2{margin:0 0 18px;font-size:clamp(30px,3.6vw,44px);line-height:1.08;letter-spac
 .stops td:first-child{color:var(--text);width:48%}
 .stops td:last-child{color:var(--soft)}
 .stops .verdict{margin-right:10px;display:inline-block;transform:translateY(-1px)}
+.measured{margin-top:28px;max-width:68ch;color:var(--soft);font-size:16px;line-height:1.6}
 
 /* flow: a real sequence, so it is numbered */
 .flow{list-style:none;margin:48px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:0;counter-reset:step}
@@ -355,12 +356,13 @@ footer a:hover{color:#fff}
         <tr><td>Approving an attacker to spend its tokens, on-chain or by signature</td><td><span class="verdict v-block">Blocked</span>Spender isn't allowed, or the amount is over your cap.</td></tr>
         <tr><td>Sending funds to an address you've never allowed</td><td><span class="verdict v-block">Blocked</span>Recipient isn't on your list.</td></tr>
         <tr><td>Paying a look-alike of a trusted address</td><td><span class="verdict v-block">Blocked</span>No approve button, even for you.</td></tr>
-        <tr><td>A drain hidden inside a router multicall</td><td><span class="verdict v-block">Blocked</span>Every inner call is decoded and checked.</td></tr>
+        <tr><td>A drain hidden inside a router multicall or a Universal Router plan</td><td><span class="verdict v-block">Blocked</span>Every inner call and command is decoded, and nothing may be left in the router.</td></tr>
         <tr><td>A swap with a terrible guaranteed price</td><td><span class="verdict v-block">Blocked</span>Minimum output is checked against the market price.</td></tr>
         <tr><td>Calldata from a website that costs more than the agent expected</td><td><span class="verdict v-block">Blocked</span>Over the spend the agent declared up front.</td></tr>
         <tr><td>A large, urgent-sounding payment</td><td><span class="verdict v-held">Held for you</span>Sent to your phone with the simulated balance changes.</td></tr>
       </tbody>
     </table>
+    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 103 of 105 attacks refused and the other 2 held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks.</p>
   </div>
 </section>
 

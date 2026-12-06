@@ -83,7 +83,7 @@ export const CHAINS: Readonly<Record<string, ChainPreset>> = {
   },
 };
 
-const ADDRESS_FIELDS = ['allowedContracts', 'whitelistedSpenders', 'allowedRecipients', 'uniswapV3Routers', 'uniswapV2Routers'] as const;
+const ADDRESS_FIELDS = ['allowedContracts', 'whitelistedSpenders', 'allowedRecipients', 'uniswapV3Routers', 'uniswapV2Routers', 'universalRouters'] as const;
 
 /**
  * Applies a preset to a raw agent policy: fills chain facts the policy left out, replaces contract

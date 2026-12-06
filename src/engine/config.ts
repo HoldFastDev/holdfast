@@ -34,6 +34,8 @@ export interface AgentPolicy {
   allowedRecipients: ReadonlySet<AddressKey>;
   uniswapV3Routers: ReadonlySet<AddressKey>;
   uniswapV2Routers: ReadonlySet<AddressKey>;
+  /** Uniswap Universal Routers whose execute() command plans are decoded (commands 0x00–0x0e). */
+  universalRouters: ReadonlySet<AddressKey>;
   permit2: AddressKey;
   wrappedNative: AddressKey | null;
   /** 18-decimal fixed point. */
@@ -272,6 +274,7 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     allowedRecipients: readAddressSet(raw.allowedRecipients, `${p}.allowedRecipients`, false),
     uniswapV3Routers: readAddressSet(raw.uniswapV3Routers, `${p}.uniswapV3Routers`, false),
     uniswapV2Routers: readAddressSet(raw.uniswapV2Routers, `${p}.uniswapV2Routers`, false),
+    universalRouters: readAddressSet(raw.universalRouters, `${p}.universalRouters`, false),
     permit2: addressKey(raw.permit2 === undefined ? PERMIT2_ADDRESS : readAddress(raw.permit2, `${p}.permit2`)),
     wrappedNative: raw.wrappedNative === undefined ? null : addressKey(readAddress(raw.wrappedNative, `${p}.wrappedNative`)),
     nativePrice: readFixed(raw.nativeUsdPrice, PRICE_DECIMALS, `${p}.nativeUsdPrice`, { positive: true }),

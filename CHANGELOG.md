@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.11.0
+
+From the benchmark's new deep suite, where the owner allows the Universal Router, Uniswap V2
+Router02, the original SwapRouter and an NFT collection, so a contract allowlist stops none of the
+attacks and every one has to be understood.
+
+- **Fixed: output sent to address(1) or address(2) on routers that read them literally.**
+  SwapRouter02 and the Universal Router treat address(1) as "the caller" and address(2) as "this
+  router". The original V3 SwapRouter and V2 Router02 don't: they send to those addresses, and the
+  tokens are lost. Holdfast treated them as the agent on every router. Now a swap, unwrap or sweep
+  on those routers that pays address(1) or address(2) is refused.
+- **Universal Router plans are decoded** for routers listed in the new `universalRouters` field.
+  Every command from 0x00 to 0x0e is read (V3 and V2 swaps, Permit2 permits and pulls, sweep,
+  transfer, pay-portion, wrap, unwrap, balance check), and the router's balance is followed through
+  the plan: value may only come back to the agent or an allowed recipient, nothing the agent put in
+  may be left in the router, permits follow the same spender, amount and lifetime rules, and with
+  `enforceMinOutput` the plan as a whole must guarantee back at least `maxSlippageBps` of what went
+  in. Commands marked allow-revert, non-canonical inputs and payer-is-agent swaps sized by the
+  router's own balance are refused. V4 swaps, sub-plans and the rest go to the owner.
+- **V2 Router02 native-currency and fee-on-transfer swaps are decoded** (`swapExactETHForTokens`,
+  `swapETHForExactTokens`, `swapExactTokensForETH`, `swapTokensForExactETH` and the three
+  `…SupportingFeeOnTransferTokens` variants), with the same recipient, output and floor checks.
+- Held requests that weren't fully decoded are labelled "Call not fully decoded" instead of
+  "Unknown contract selector".
+
 ## 0.10.0
 
 Found by running Holdfast through [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench),

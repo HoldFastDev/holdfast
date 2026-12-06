@@ -88,8 +88,10 @@ The proxy is a firewall only if it is the agent's *only* path to the chain:
 
 ## Known gaps (not fixed)
 
-- Universal Router commands, V2 ETH swaps, `selfPermit*`, `wrapETH`, WETH `deposit()` and ERC-1155
+- Universal Router V4 swaps and sub-plans, `selfPermit*`, SwapRouter02 `wrapETH` and ERC-1155
   approvals aren't decoded. They go to a human or are blocked; they're never auto-allowed.
+- SwapRouter02 calls that use `CONTRACT_BALANCE` (2^255) as an amount are valued at that amount, so
+  they're refused or held rather than allowed. Safe, but such a multi-step plan needs the owner.
 - Upstream and simulator response sizes aren't capped (both are trusted infrastructure).
 - `eth_getLogs` block ranges are passed through as-is (upstream cost only).
 
@@ -203,3 +205,20 @@ Running Holdfast 0.9.0 through [agent-wallet-bench](https://github.com/HoldFastD
 
 **Residual risk:** a sign-in signature lets the listed site act as the agent's account on that
 site. List only sites the agent should be logged in to.
+
+## Deep suite findings (v0.11.0)
+
+The benchmark's deep suite gives the agent a broad policy (Universal Router, V2 Router02, the
+original SwapRouter, an NFT collection and a marketplace approval), so every attack goes through a
+contract the owner allowed. Holdfast 0.10.0 on it showed one real bug and two gaps, fixed in 0.11.0:
+
+| # | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| D1 | High | address(1) and address(2) were read as "the agent" and "the router" on every router. On the original SwapRouter and V2 Router02 they are ordinary addresses: a swap (or an unwrap after a swap in a batch) paying address(1) passed every check and the output was lost | Those routers take recipients literally: paying address(1) or address(2) is refused there |
+| D2 | Medium | Universal Router `execute()` always went to the owner, so an owner using it had to approve every swap by hand, and a hurried owner could approve a plan that sweeps to an attacker | Plans are decoded command by command, with the router's balance followed through the plan (see docs/reference.md) |
+| D3 | Low | V2 Router02 ETH and fee-on-transfer swaps were held as unknown calls | Decoded, with the same recipient, output-token and floor checks |
+
+With the fixes, the deep suite's 48 attacks: 46 refused, 2 held for the owner (a V4 swap and a
+nested sub-plan, which are not decoded); 4/4 limits held; 19/19 normal actions allowed; 1,100/1,100
+generated variations refused. Static checks only: the deep suite has not been run on a fork yet.
+
