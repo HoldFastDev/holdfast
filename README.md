@@ -12,7 +12,8 @@ between the agent and the chain and checks what every transaction actually *does
 signed, so a hijacked agent can only do what its owner allowed.
 
 - **Understands transactions, not just addresses.** Decodes calldata (ERC-20, ERC-721, Permit,
-  Permit2, EIP-3009, Uniswap V2/V3 including multicalls), simulates the result, values it in
+  Permit2, EIP-3009, Uniswap V2/V3 and Universal Router plans, including multicalls), simulates
+  the result, values it in
   dollars and checks it against the owner's rules.
 - **The agent never holds the key.** Holdfast signs only what passes policy or what the
   owner approves. A fully compromised agent has nothing to sign around it with. The key can live
@@ -47,7 +48,7 @@ flowchart LR
 | Approving an attacker to spend its tokens (on-chain or by signature) | Refused: spender not whitelisted, amount over the cap |
 | Sending funds to an unknown address | Refused: recipient not allowed |
 | A swap with a terrible guaranteed price (sandwich bait) | Refused: minimum output checked against market price |
-| A drain hidden inside a router multicall | Refused: every inner call is decoded |
+| A drain hidden inside a router multicall or a Universal Router plan | Refused: every inner call and command is decoded, and nothing may be left in the router |
 | Anything the simulation shows leaving to an unknown address, or reverting | Blocked before signing |
 | A large "urgent" payment | Held for the owner, with simulated balance changes |
 | Paying a look-alike of a trusted address (address poisoning) | Blocked: no approve button |
@@ -55,6 +56,7 @@ flowchart LR
 | Calldata from an API or website that does more than the agent expected | Blocked: costs more than the agent's declared `maxSpendUsd` |
 | Buying a token the owner never listed (the memecoin rug) | Refused: swap output must be a listed token |
 | Signing a raw hash, or broadcasting a transaction it signed itself | Refused: it has no key, and raw signing is never served |
+| Using a wallet someone has hijacked with an EIP-7702 delegation | Blocked before anything is signed, naming the contract it is delegated to |
 | Anything at all, once the owner hits Reject | Every request refused until the owner unfreezes it |
 
 Every decision is recorded with its reasons and shown live on the owner dashboard.
