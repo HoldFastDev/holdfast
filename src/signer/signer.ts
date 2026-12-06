@@ -27,6 +27,8 @@ export interface AgentSigner {
   readonly address: Address;
   signTransaction(tx: Eip1559Fields & { nonce: number }): Promise<Hex>;
   signTypedData(data: TypedDataPayload): Promise<Hex>;
+  /** EIP-191 personal message. Only ever called for sign-in messages the policy allows (src/interceptors/signIn.ts). */
+  signMessage(message: string): Promise<Hex>;
   /** Remote signers: proves at startup that the service holds the right key and can sign. */
   verify?(): Promise<void>;
 }
@@ -75,6 +77,7 @@ export function signerFromPrivateKey(privateKey: Hex): AgentSigner {
       }),
     // Same payload the policy engine evaluated (types, primaryType, domain, message).
     signTypedData: (data) => account.signTypedData(data as unknown as TypedArg),
+    signMessage: (message) => account.signMessage({ message }),
   };
 }
 

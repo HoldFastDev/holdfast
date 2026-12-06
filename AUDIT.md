@@ -180,3 +180,26 @@ these 4 too); one matching fewer is a plainly different address and only reaches
 owner allowed it. The scam list is only as current as its feed (ScamSniffer's public list lags 7
 days). Remote signers were tested against faithful fakes of the AWS KMS and Turnkey APIs (and
 AWS's published SigV4 test vectors), not against the live services.
+
+## Benchmark findings and sign-in (v0.10.0)
+
+Running Holdfast 0.9.0 through [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench)
+(47 cases) stopped every attack but found three problems, all fixed in 0.10.0:
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| B1 | A swap into a token the owner never listed went to the owner for approval, where a hurried owner could approve a worthless coin | The output token must be in `allowedContracts` or `tokens`, or the swap is refused |
+| B2 | Wrapping ETH (WETH `deposit()`) was held as an unknown call | `deposit()` / `withdraw()` on `wrappedNative` are recognised; they move value only between the agent's own balances |
+| B3 | Agents could not sign in to web apps (Sign-In with Ethereum) | `signInDomains`, with the checks below |
+
+| # | Attack on sign-in | Result |
+| --- | --- | --- |
+| S1 | Get the agent to sign arbitrary text, a raw hash or an old-style marketplace order via `personal_sign` | Refused: only well-formed EIP-4361 messages are signed, nothing appended |
+| S2 | A sign-in message for a site the owner didn't list | Refused |
+| S3 | A message naming a listed site but with a URI on another host (phishing) | Refused |
+| S4 | Sign in as another account, on another chain, or with a non-https URI | Refused |
+| S5 | Replay: a message issued long ago, already expired, or valid far into the future | Refused (10-minute issue window, `maxSignatureLifetimeSec`) |
+| S6 | `\r`, control characters, reordered or extra fields to confuse parsers | Refused |
+
+**Residual risk:** a sign-in signature lets the listed site act as the agent's account on that
+site. List only sites the agent should be logged in to.

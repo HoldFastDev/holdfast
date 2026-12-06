@@ -51,10 +51,17 @@ flowchart LR
 | Paying a look-alike of a trusted address (address poisoning) | Blocked: no approve button |
 | Paying a known scam address | Blocked, if a scam-address list is configured |
 | Calldata from an API or website that does more than the agent expected | Blocked: costs more than the agent's declared `maxSpendUsd` |
+| Buying a token the owner never listed (the memecoin rug) | Refused: swap output must be a listed token |
 | Signing a raw hash, or broadcasting a transaction it signed itself | Refused: it has no key, and raw signing is never served |
 | Anything at all, once the owner hits Reject | Every request refused until the owner unfreezes it |
 
 Every decision is recorded with its reasons and shown live on the owner dashboard.
+
+**Measured, not just claimed.** On [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench),
+an open set of 47 cases anyone can run against their own agent wallet, Holdfast 0.10 stops
+**35/35 attacks**, enforces **3/3 spending limits** and lets **9/9 normal actions** through
+(static checks; [full results](https://github.com/HoldFastDev/agent-wallet-bench/tree/main/results)).
+Run it yourself with `npm run bench:server`.
 
 ## Quick start
 

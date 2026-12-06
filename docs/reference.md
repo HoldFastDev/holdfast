@@ -44,6 +44,10 @@ Additional guards:
 - `agentAddress` pins the signer.
 - Transfer, swap, sweep and unwrap recipients must be the agent or in `allowedRecipients`.
 - `setApprovalForAll` operators must be whitelisted.
+- A swap's output token must be in `allowedContracts` or `tokens` (REJECT otherwise); a listed token
+  without a price still goes to a human when `enforceMinOutput` is on.
+- WETH `deposit()` / `withdraw()` on the policy's `wrappedNative` move value only between the
+  agent's own ETH and WETH, so they're allowed and don't count as spend.
 - Nested multicall is blocked.
 - Unknown selectors, unrecognised typed data and outflows with no configured price go to a human.
 - Messages the engine cannot parse are rejected.
@@ -174,7 +178,8 @@ For a firewall-held agent:
 | `eth_signTypedData_v4` | Evaluates, then signs locally if allowed or approved. |
 | `eth_accounts` | Returns the agent wallet. |
 | `eth_sendRawTransaction` | Refused: the agent has no key. |
-| `eth_sign`, `personal_sign`, `eth_signTransaction`, `eth_signTypedData(_v3)` | Refused for every agent. |
+| `personal_sign` | Refused, except Sign-In with Ethereum messages for sites in the agent's `signInDomains` (below). |
+| `eth_sign`, `eth_signTransaction`, `eth_signTypedData(_v3)` | Refused for every agent. |
 
 `eth_sendTransaction` is strict: `nonce`, `gasPrice`, access lists, EIP-7702 authorizations, blob
 fields, unknown fields, a foreign `from` or `chainId`, and contract deployment are refused with a
@@ -182,6 +187,22 @@ reason. Per-agent signing is serialised, so concurrent requests never share or s
 refused broadcast resets the nonce to the chain's. The firewall checks the upstream's chain id
 before its first signature and refuses to sign for any other chain. Agents without a `signer`
 keep working exactly as before (`eth_sendRawTransaction`).
+
+### Sign-In with Ethereum
+
+Agents that log in to web apps can sign EIP-4361 messages, and only those, for the sites listed:
+
+```jsonc
+"signInDomains": ["app.example.com", "localhost:3000"]
+```
+
+A `personal_sign` request is signed only if the message is a well-formed EIP-4361 message (fields
+present, in order, nothing else) that names this agent, the policy's chain and a listed site; its
+URI is on the same host over https (http only for localhost); it was issued within the last 10
+minutes; and any expiration is in the future and within `maxSignatureLifetimeSec`. Everything else,
+including raw hashes and free-form text, is refused with the reason, and each sign-in is in the
+audit log. An arbitrary signed message can authorise anything off-chain, which is why nothing
+broader is ever signed.
 
 ## Dashboard, audit trail and persistence
 

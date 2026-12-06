@@ -5,7 +5,7 @@
  */
 import { createECDH, createPublicKey, ECDH, verify as cryptoVerify } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { hashTypedData, keccak256, recoverTransactionAddress, recoverTypedDataAddress, type Address, type Hex } from 'viem';
+import { hashMessage, hashTypedData, keccak256, recoverAddress, recoverTransactionAddress, recoverTypedDataAddress, type Address, type Hex } from 'viem';
 import { sign } from 'viem/accounts';
 import { parsePolicyConfig } from '../src/engine/config.js';
 import type { ApprovalQueue } from '../src/engine/approvalQueue.js';
@@ -176,6 +176,15 @@ describe('AWS KMS signer', () => {
     expect(k.calls.every((c) => c.target === 'Sign' && c.body.KeyId === 'alias/holdfast-agent')).toBe(true);
     // KMS gets the digest only: never the transaction, never anything else.
     expect(Buffer.from(String(k.calls[4]!.body.Message), 'base64').toString('hex')).toBe(hashTypedData(ORDER as never).slice(2));
+  });
+
+  it('signs sign-in messages (EIP-191) that recover to the agent, sending KMS the digest only', async () => {
+    const k = kms(KEY);
+    const signer = remoteAgentSigner(k.signer, AGENT);
+    const message = 'app.example.com wants you to sign in with your Ethereum account:';
+    const sig = await signer.signMessage(message);
+    expect(await recoverAddress({ hash: hashMessage(message), signature: sig })).toBe(AGENT);
+    expect(Buffer.from(String(k.calls[0]!.body.Message), 'base64').toString('hex')).toBe(hashMessage(message).slice(2));
   });
 
   it('startup check: right key, right spec, and a real probe signature', async () => {

@@ -79,6 +79,10 @@ export class ManagedSigning {
     return this.signer(agentId).signTypedData(data);
   }
 
+  signMessage(agentId: string, message: string): Promise<Hex> {
+    return this.signer(agentId).signMessage(message);
+  }
+
   /** Call only inside `exclusive`. Broadcasts and advances the nonce only if the node accepted it. */
   async broadcast(agentId: string, id: JsonRpcId, raw: Hex, nonce: number): Promise<JsonRpcResponse> {
     let response: JsonRpcResponse;

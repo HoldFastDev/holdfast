@@ -675,8 +675,16 @@ describe('4. simulation/execution divergence (TOCTOU)', () => {
     expect((await engine().evaluate(tx({ agentId: 'agent-minout', to: ROUTER, data }))).verdict).toBe('REJECT'); // pays up to $450 for $300
   });
 
-  it('a swap into an unpriced token cannot have its floor verified, so it goes to a human', async () => {
+  it('a swap into a token the owner never listed is refused (the memecoin rug)', async () => {
     const r = await engine().evaluate(tx({ agentId: 'agent-minout', to: ROUTER, data: swapSingle(USDC, SCAM, usdc(10)) }));
+    expect(r.verdict).toBe('REJECT');
+    expect(rules(r)).toContain('allowedContracts');
+    // Without enforceMinOutput too: the output token must be listed either way.
+    expect((await engine().evaluate(tx({ to: ROUTER, data: swapSingle(USDC, SCAM, usdc(10)) }))).verdict).toBe('REJECT');
+  });
+
+  it('a swap into a listed but unpriced token cannot have its floor verified, so it goes to a human', async () => {
+    const r = await engine().evaluate(tx({ agentId: 'agent-minout', to: ROUTER, data: swapSingle(USDC, VAULT, usdc(10)) }));
     expect(r.verdict).toBe('REQUIRE_HUMAN_APPROVAL');
     expect(rules(r)).toContain('slippage');
   });

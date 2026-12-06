@@ -13,6 +13,9 @@ export const ROUTER_RECIPIENT_SENTINELS: readonly Address[] = [
   '0x0000000000000000000000000000000000000002',
 ];
 
+/** Wrapped native token (WETH9): wrapping and unwrapping only move value between the caller's own balances. */
+export const WETH_ABI = parseAbi(['function deposit() payable', 'function withdraw(uint256 wad)']);
+
 export const ERC20_ABI = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',
   'function transferFrom(address from, address to, uint256 amount) returns (bool)',

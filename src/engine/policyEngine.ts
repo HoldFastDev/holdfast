@@ -16,6 +16,7 @@ import {
 import {
   ERC20_ABI,
   ERC721_ABI,
+  WETH_ABI,
   PERMIT2_ABI,
   UNISWAP_V2_ROUTER_ABI,
   UNISWAP_V3_SWAP_ROUTER02_ABI,
@@ -113,6 +114,7 @@ const ABIS = {
   router: UNISWAP_V3_SWAP_ROUTER_ABI,
   v2router: UNISWAP_V2_ROUTER_ABI,
   universalRouter: UNIVERSAL_ROUTER_ABI,
+  weth: WETH_ABI,
 } as const satisfies Record<string, Abi>;
 
 type Family = keyof typeof ABIS;
@@ -174,6 +176,7 @@ function familiesFor(policy: AgentPolicy, to: AddressKey): Family[] {
   const rest: Family[] = ['router02', 'router', 'v2router', 'universalRouter'];
   if (policy.tokens.get(to)?.standard === 'erc721') return ['erc721', 'erc20', 'permit2', ...rest];
   if (to === policy.permit2) return ['permit2', 'erc20', 'erc721', ...rest];
+  if (to === policy.wrappedNative) return ['weth', 'erc20', 'erc721', 'permit2', ...rest];
   if (isRouter(policy, to)) return [...rest, 'erc20', 'erc721', 'permit2'];
   return ['erc20', 'erc721', 'permit2', ...rest];
 }
@@ -595,7 +598,16 @@ export class PolicyEngine {
         return this.router(ctx, to, call.name, call.args, depth, a);
       case 'v2router':
         return this.v2router(ctx, to, call.name, call.args, a);
+      case 'weth':
+        return this.weth(ctx, call.name, depth, a);
     }
+  }
+
+  /** WETH deposit()/withdraw(): value only moves between the agent's own ETH and WETH balances. */
+  private weth(ctx: CallContext, fn: string, depth: number, a: Analysis): void {
+    if (depth > 0) return a.review('calldata', `WETH ${fn} inside a batch is not expected`);
+    // deposit() wraps every wei attached, crediting msg.sender (the agent).
+    if (fn === 'deposit') ctx.nativeRemaining = 0n;
   }
 
   private erc20(ctx: CallContext, token: AddressKey, fn: string, args: readonly unknown[], a: Analysis): void {
@@ -772,6 +784,11 @@ export class PolicyEngine {
     },
   ): void {
     a.decodedSwap = true;
+    // Swaps only into assets the owner listed. An unlisted token can't be priced or checked, and
+    // buying one is how agents get talked into worthless coins.
+    if (s.tokenOut !== ctx.policy.wrappedNative && !ctx.policy.tokens.has(s.tokenOut) && !ctx.policy.allowedContracts.has(s.tokenOut)) {
+      a.reject('allowedContracts', `swap ${s.fn}: output token ${show(s.tokenOut)} is not in allowedContracts or tokens`);
+    }
     for (const { pool, tokens } of s.pools) {
       a.swapPools.add(pool);
       a.poolTokens.set(pool, new Set(tokens));

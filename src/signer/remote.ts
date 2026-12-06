@@ -5,7 +5,7 @@
  * agent's address before using it. A misconfigured or compromised service can therefore never make
  * Holdfast broadcast a signature for a different key.
  */
-import { getAddress, hashTypedData, keccak256, recoverAddress, serializeTransaction, type Address, type Hex } from 'viem';
+import { getAddress, hashMessage, hashTypedData, keccak256, recoverAddress, serializeTransaction, type Address, type Hex } from 'viem';
 import type { TypedDataPayload } from '../interceptors/signTypedData.js';
 import type { AgentSigner, Eip1559Fields } from './signer.js';
 
@@ -97,6 +97,11 @@ export function remoteAgentSigner(remote: DigestSigner, expectedAddress: Address
     },
     async signTypedData(data: TypedDataPayload) {
       const digest = hashTypedData(data as unknown as Parameters<typeof hashTypedData>[0]);
+      const { r, s, yParity } = await canonicalSignature(digest, await remote.signDigest(digest), address);
+      return `${r}${s.slice(2)}${(27 + yParity).toString(16)}` as Hex;
+    },
+    async signMessage(message: string) {
+      const digest = hashMessage(message);
       const { r, s, yParity } = await canonicalSignature(digest, await remote.signDigest(digest), address);
       return `${r}${s.slice(2)}${(27 + yParity).toString(16)}` as Hex;
     },

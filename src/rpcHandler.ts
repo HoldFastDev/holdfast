@@ -3,6 +3,7 @@ import { ApprovalQueueFullError, type HoldInput } from './engine/approvalQueue.j
 import type { ApprovalService } from './engine/approvalService.js';
 import type { CircuitBreaker, FreezeRecord } from './engine/circuitBreaker.js';
 import { decodeRawTransaction, describeTransaction, type DecodedTransaction } from './interceptors/sendRawTransaction.js';
+import { checkSignIn, type SignInPolicy } from './interceptors/signIn.js';
 import { decodeTypedData, describeTypedData, type DecodedTypedData } from './interceptors/signTypedData.js';
 import {
   errorResponse,
@@ -76,6 +77,8 @@ export interface RpcHandlerDeps {
   decodeTypedData?: (params: unknown) => DecodedTypedData;
   /** Key isolation: agents whose key the firewall holds (see src/signer/managed.ts). */
   managed?: ManagedSigning;
+  /** Sign-In with Ethereum settings per agent; agents without signInDomains keep personal_sign refused. */
+  signIn?: (agentId: string) => SignInPolicy | null;
   /** Audit trail (dashboard activity feed). */
   audit?: AuditSink;
 }
@@ -324,6 +327,27 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
     );
   }
 
+  async function managedSignIn(m: ManagedSigning, request: JsonRpcRequest, agentId: string, policy: SignInPolicy): Promise<JsonRpcResponse> {
+    const check = checkSignIn(request.params, policy);
+    if (!check.ok) {
+      log.warn('signin.refused', { agentId, reason: check.reason });
+      auditRefused(agentId, 'personal_sign', check.reason);
+      throw new RpcError(`personal_sign refused: ${check.reason}`, { method: 'personal_sign', verdict: 'REJECT', reason: check.reason });
+    }
+    const signature = await m.signMessage(agentId, check.text);
+    log.info('signin.signed', { agentId, domain: check.message.domain });
+    audit({
+      agentId,
+      type: 'decision',
+      verdict: 'ALLOW',
+      method: 'personal_sign',
+      title: `Sign-in to ${check.message.domain}`,
+      reason: `EIP-4361 sign-in, nonce ${check.message.nonce}`,
+      target: null,
+    });
+    return { jsonrpc: '2.0', id: request.id, result: signature };
+  }
+
   async function handleCall(raw: unknown, agentId: string, frozen: FreezeRecord | null): Promise<JsonRpcResponse> {
     const parsed = parseRequest(raw);
     if (!parsed.ok) return parsed.response;
@@ -344,12 +368,17 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       if (READ_ONLY_METHODS.has(request.method)) {
         return await deps.forward(request);
       }
-      if (INTERCEPTED_METHODS.has(request.method) && deps.rateLimiter && !deps.rateLimiter.take(agentId)) {
+      if ((INTERCEPTED_METHODS.has(request.method) || request.method === 'personal_sign') && deps.rateLimiter && !deps.rateLimiter.take(agentId)) {
         log.warn('rate_limit.exceeded', { agentId, method: request.method });
         auditRefused(agentId, request.method, 'rate limit exceeded for signing/broadcast calls');
         throw new RpcError('Rate limit exceeded for signing/broadcast calls', { agentId });
       }
       const managed = deps.managed?.isManaged(agentId) ? deps.managed : null;
+      // The one exception to the raw-message ban: a strictly checked sign-in to a listed site.
+      if (request.method === 'personal_sign' && managed) {
+        const signIn = deps.signIn?.(agentId) ?? null;
+        if (signIn && signIn.domains.size > 0) return await managedSignIn(managed, request, agentId, signIn);
+      }
       if (REFUSED_SIGNING_METHODS.has(request.method)) {
         log.warn('method.refused_signing', { agentId, method: request.method });
         auditRefused(agentId, request.method, 'raw-message and sign-only methods are never served');
