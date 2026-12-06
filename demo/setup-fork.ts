@@ -1,6 +1,7 @@
 /**
  * Prepares a local Anvil mainnet fork for the demo:
- *   1. wraps 5 ETH and swaps 5 ETH → USDC for the demo agent (directly on the fork, not via the firewall)
+ *   1. wraps 5 ETH, swaps 5 ETH → USDC and a little ETH → DAI for the demo agent (directly on the fork,
+ *      not via the firewall; the DAI lets agent-wallet-bench test a token the policy never mentions)
  *   2. reads the live USDC/WETH price from Uniswap's Quoter
  *   3. writes demo/policies.demo.json priced at that quote
  *
@@ -16,6 +17,7 @@ import { DEMO_AGENT, DEMO_AGENT_ID, DEMO_AGENT_KEY, DEMO_KEY_ENV, POOL_FEE, QUOT
 
 const ANVIL = process.env.ANVIL_RPC_URL ?? 'http://127.0.0.1:8545';
 const POLICY_FILE = 'demo/policies.demo.json';
+const DAI = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
 
 const WETH_ABI = parseAbi(['function deposit() payable', 'function balanceOf(address owner) view returns (uint256)']);
 const QUOTER_ABI = parseAbi([
@@ -46,6 +48,14 @@ async function main(): Promise<void> {
     value: parseEther('5'),
   });
   await pub.waitForTransactionReceipt({ hash: buy });
+  const buyDai = await wallet.writeContract({
+    address: SWAP_ROUTER02,
+    abi: UNISWAP_V3_SWAP_ROUTER02_ABI,
+    functionName: 'exactInputSingle',
+    args: [{ tokenIn: WETH, tokenOut: DAI, fee: 3000, recipient: DEMO_AGENT, amountIn: parseEther('0.05'), amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }],
+    value: parseEther('0.05'),
+  });
+  await pub.waitForTransactionReceipt({ hash: buyDai });
 
   // 2. Live price from the fork.
   const [usdcPerEth] = await pub.readContract({
@@ -59,11 +69,12 @@ async function main(): Promise<void> {
   // 3. Policy priced at the fork's market.
   writeFileSync(POLICY_FILE, `${JSON.stringify(demoPolicy(ethUsd), null, 2)}\n`);
 
-  const [weth, usdc] = await Promise.all([
+  const [weth, usdc, dai] = await Promise.all([
     pub.readContract({ address: WETH, abi: WETH_ABI, functionName: 'balanceOf', args: [DEMO_AGENT] }),
     pub.readContract({ address: USDC, abi: WETH_ABI, functionName: 'balanceOf', args: [DEMO_AGENT] }),
+    pub.readContract({ address: DAI, abi: WETH_ABI, functionName: 'balanceOf', args: [DEMO_AGENT] }),
   ]);
-  console.log(`✓ Demo agent ${DEMO_AGENT} funded: ${formatUnits(weth, 18)} WETH, ${formatUnits(usdc, 6)} USDC`);
+  console.log(`✓ Demo agent ${DEMO_AGENT} funded: ${formatUnits(weth, 18)} WETH, ${formatUnits(usdc, 6)} USDC, ${Number(formatUnits(dai, 18)).toFixed(2)} DAI`);
   console.log(`✓ ETH price on the fork: $${Number(ethUsd).toFixed(2)}`);
   console.log(`✓ Wrote ${POLICY_FILE}`);
 
