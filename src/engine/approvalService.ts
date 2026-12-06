@@ -59,7 +59,7 @@ export type ApprovalOutcome =
 const REASON_TITLES: Partial<Record<RuleId, string>> = {
   softLimit: 'Soft limit exceeded',
   dailyLimit: 'Daily spend limit reached',
-  calldata: 'Unknown contract selector',
+  calldata: 'Call not fully decoded',
   valuation: 'Unpriced asset',
   typedData: 'Unrecognised signature request',
   simulation: 'Simulation unavailable',

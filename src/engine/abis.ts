@@ -81,14 +81,22 @@ export const UNISWAP_V3_SWAP_ROUTER02_ABI = parseAbi([
 ]);
 
 /**
- * Uniswap V2 swaps: V2 Router02 (5 args, with deadline) and SwapRouter02's V2 variants (4 args).
- * Only exact-token swaps are decoded; ETH variants fall through to "unrecognised selector".
+ * Uniswap V2 swaps: V2 Router02 (with deadline) and SwapRouter02's V2 variants (4 args, no deadline).
+ * V2 Router02 sends output to `to` literally; only SwapRouter02 reads address(1)/(2) as caller/router.
  */
 export const UNISWAP_V2_ROUTER_ABI = parseAbi([
   'function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
   'function swapTokensForExactTokens(uint256 amountOut, uint256 amountInMax, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
   'function swapExactTokensForTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to) payable returns (uint256 amountOut)',
   'function swapTokensForExactTokens(uint256 amountOut, uint256 amountInMax, address[] path, address to) payable returns (uint256 amountIn)',
+  // V2 Router02 native-currency and fee-on-transfer variants.
+  'function swapExactETHForTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline) payable returns (uint256[] amounts)',
+  'function swapETHForExactTokens(uint256 amountOut, address[] path, address to, uint256 deadline) payable returns (uint256[] amounts)',
+  'function swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
+  'function swapTokensForExactETH(uint256 amountOut, uint256 amountInMax, address[] path, address to, uint256 deadline) returns (uint256[] amounts)',
+  'function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
+  'function swapExactETHForTokensSupportingFeeOnTransferTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline) payable',
+  'function swapExactTokensForETHSupportingFeeOnTransferTokens(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)',
 ]);
 
 /** Recognised only so it gets an explicit "not decoded" finding: its command bytes are not interpreted. */

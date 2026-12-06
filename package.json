@@ -1,6 +1,6 @@
 {
   "name": "holdfast",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "description": "Holdfast: the transaction firewall for AI agents that hold crypto. Decodes, simulates and policy-checks every transaction, holds the key, and asks the owner before anything large.",
   "type": "module",

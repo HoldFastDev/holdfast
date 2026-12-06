@@ -27,8 +27,8 @@ included in responses or logs.
 
 ## Policy engine
 
-`src/engine/policyEngine.ts` decodes calldata against ERC-20, ERC-721, Permit2 and Uniswap V3
-(SwapRouter + SwapRouter02) ABIs with viem and returns `ALLOW`, `REJECT`,
+`src/engine/policyEngine.ts` decodes calldata against ERC-20, ERC-721, Permit2, Uniswap V3
+(SwapRouter + SwapRouter02), Uniswap V2 and Universal Router ABIs with viem and returns `ALLOW`, `REJECT`,
 `REQUIRE_HUMAN_APPROVAL` or `BLOCK_CRITICAL`. Rules are loaded per agentId from `POLICY_CONFIG_PATH`
 (start from `config/policies.example.json`). A missing or invalid file stops the server.
 
@@ -48,9 +48,35 @@ Additional guards:
   without a price still goes to a human when `enforceMinOutput` is on.
 - WETH `deposit()` / `withdraw()` on the policy's `wrappedNative` move value only between the
   agent's own ETH and WETH, so they're allowed and don't count as spend.
+- Router recipient constants: on SwapRouter02 and the Universal Router, address(1) means the
+  caller and address(2) the router. On the original SwapRouter and V2 Router02 they are real
+  addresses, so a swap, unwrap or sweep paying them is refused (the output would be lost).
 - Nested multicall is blocked.
 - Unknown selectors, unrecognised typed data and outflows with no configured price go to a human.
 - Messages the engine cannot parse are rejected.
+
+### Universal Router
+
+List a Universal Router in `universalRouters` (and in `allowedContracts`, plus `whitelistedSpenders`
+if the agent grants it a Permit2 allowance) and Holdfast reads its `execute()` plans command by
+command. Mainnet Universal Router: `0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af`. `execute()` on any
+other address goes to a human.
+
+| Command | Check |
+| --- | --- |
+| `V3_SWAP_EXACT_IN/OUT`, `V2_SWAP_EXACT_IN/OUT` | output token listed; recipient is the agent (`address(1)`), the router (`address(2)`) or an allowed recipient; paid by the agent through Permit2 (counted as spend) or from the router's balance |
+| `PERMIT2_TRANSFER_FROM`, `…_BATCH` | from the agent only; to the agent, the router or an allowed recipient; counted as spend |
+| `PERMIT2_PERMIT`, `…_BATCH` | spender whitelisted, amount within `maxSingleApprovalUsd`, signature deadline within `maxSignatureLifetimeSec` |
+| `SWEEP`, `TRANSFER`, `PAY_PORTION`, `WRAP_ETH`, `UNWRAP_WETH` | recipient is the agent or an allowed recipient |
+| `BALANCE_CHECK_ERC20` | allowed (read-only) |
+| `V4_SWAP`, `EXECUTE_SUB_PLAN`, position-manager and anything else | REQUIRE_HUMAN_APPROVAL |
+
+Across the whole plan: nothing the agent sent or pulled in may be left in the router (anyone can
+sweep it), a command with the allow-revert flag is refused, every input must be canonically
+encoded, and with `enforceMinOutput` the value guaranteed back to the agent and its allowed
+recipients (swap minimums, sweep and unwrap floors) must be at least `maxSlippageBps` of the value
+put in. An interface fee taken with `PAY_PORTION` is fine if the fee address is in
+`allowedRecipients` and the sweep floor after it still meets that bound.
 
 All USD math is fixed-point bigint and rounds valuations up. Approving zero is treated as a
 revocation and allowed. Approvals do not count toward the spend limits.
@@ -146,6 +172,7 @@ fields:
 | `maxSignatureLifetimeSec` | off | Permit / Permit2 / EIP-3009 deadlines must fall within this window |
 | `enforceMinOutput` | off | Swap `amountOutMinimum` / `amountInMaximum` must be within `maxSlippageBps` of configured prices (blocks sandwichable swaps) |
 | `uniswapV2Routers`, `uniswapV2Factory`, `uniswapV2PairInitCodeHash` | Ethereum V2 | V2 swap decoding and pair derivation |
+| `universalRouters` | none | Universal Routers whose `execute()` plans are decoded (see above) |
 
 Environment: `INTERCEPT_RATE_LIMIT_PER_MINUTE` (30) and `MAX_PENDING_APPROVALS_PER_AGENT` (5).
 Unknown agentIds are refused, and only one signing/broadcast call is allowed per batch.
@@ -357,6 +384,9 @@ reverts using a mock simulator. It also tests each provider's response parsing w
 transport. `test/approvals.test.ts` covers approval expiry, unauthorized Telegram users,
 double-click idempotency, spend recording on approval and freeze/unfreeze, using a fake
 Telegram transport. `test/redTeam.test.ts` proves every attack vector in AUDIT.md is blocked.
+`test/universalRouter.test.ts` covers Universal Router plans (normal swaps, wraps, fees and split
+routes allowed; 27 ways of moving value out of a plan refused) and `test/routerRecipients.test.ts`
+the routers that read address(1) and address(2) literally, plus V2 native-currency swaps.
 `test/store.test.ts` covers durability (limits and freezes survive restarts, interrupted
 approvals are closed, parallel reservations never exceed a limit) and the audit trail.
 `test/admin.test.ts` covers the dashboard: fail-closed auth, throttling, CSP, no HTML sinks,
