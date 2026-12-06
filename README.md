@@ -59,8 +59,8 @@ Every decision is recorded with its reasons and shown live on the owner dashboar
 
 **Measured, not just claimed.** On [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench),
 an open set of 47 cases anyone can run against their own agent wallet, Holdfast 0.10 stops
-**35/35 attacks**, enforces **3/3 spending limits** and lets **9/9 normal actions** through
-(static checks; [full results](https://github.com/HoldFastDev/agent-wallet-bench/tree/main/results)).
+**35/35 attacks**, enforces **3/3 spending limits** and lets **9/9 normal actions** through, on a
+mainnet fork with simulation on ([full results](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.10.0-fork.md)).
 Run it yourself with `npm run bench:server`.
 
 ## Quick start
