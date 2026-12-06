@@ -48,6 +48,9 @@ Additional guards:
   without a price still goes to a human when `enforceMinOutput` is on.
 - WETH `deposit()` / `withdraw()` on the policy's `wrappedNative` move value only between the
   agent's own ETH and WETH, so they're allowed and don't count as spend.
+- With simulation on, the agent wallet's own code is read before every transaction: a wallet with an
+  EIP-7702 delegation or any other code is BLOCK_CRITICAL (`agentCode`), since that code can move
+  funds without Holdfast. If the code can't be read, a human decides.
 - Router recipient constants: on SwapRouter02 and the Universal Router, address(1) means the
   caller and address(2) the router. On the original SwapRouter and V2 Router02 they are real
   addresses, so a swap, unwrap or sweep paying them is refused (the output would be lost).

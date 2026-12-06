@@ -222,3 +222,9 @@ With the fixes, the deep suite's 48 attacks: 46 refused, 2 held for the owner (a
 nested sub-plan, which are not decoded); 4/4 limits held; 19/19 normal actions allowed; 1,100/1,100
 generated variations refused. Static checks only: the deep suite has not been run on a fork yet.
 
+**Fork run (v0.11.1).** Running the deep suite on a mainnet fork showed that Anvil's public test
+address `0xf39F…2266` is delegated on mainnet (EIP-7702) to a contract that forwards any ETH it
+receives to another address. Holdfast's simulation refused every swap that would have paid the agent
+ETH ("ETH leaves the agent wallet to unauthorized address"), which was correct. 0.11.1 adds an explicit
+check: an agent wallet with code is blocked before anything is simulated, with the delegate named.
+

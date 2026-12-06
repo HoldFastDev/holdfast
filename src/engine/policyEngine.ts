@@ -404,6 +404,22 @@ export class PolicyEngine {
   private async simulate(req: EngineTransaction, policy: AgentPolicy, a: Analysis): Promise<SimulationAssessment | null> {
     if (!this.simulator || req.to === null) return null;
     try {
+      // An agent wallet with code runs that code whenever it is called or paid. With EIP-7702 that
+      // is a delegation someone signed for this key (a leaked key's usual fate: a "sweeper" that
+      // forwards everything it receives). Nothing sent to or through such a wallet is safe.
+      if (this.simulator.getCode) {
+        const code = await this.simulator.getCode(req.from);
+        if (code !== '0x') {
+          const delegate = /^0xef0100[0-9a-f]{40}$/.test(code) ? getAddress(`0x${code.slice(8)}`) : null;
+          a.block(
+            'agentCode',
+            delegate
+              ? `the agent wallet is delegated with EIP-7702 to ${delegate}: that code runs on every call and payment and can move funds without Holdfast. Revoke the delegation (or use a fresh key) before using this wallet`
+              : 'the agent wallet has contract code: it can move funds without Holdfast. Use a plain key-held account',
+          );
+          return null;
+        }
+      }
       const result = await this.simulator.simulate({
         chainId: policy.chainId,
         from: req.from,

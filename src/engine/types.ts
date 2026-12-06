@@ -30,7 +30,8 @@ export type RuleId =
   | 'encoding'
   | 'threat'
   | 'lookalike'
-  | 'intent';
+  | 'intent'
+  | 'agentCode';
 
 export interface Finding {
   rule: RuleId;

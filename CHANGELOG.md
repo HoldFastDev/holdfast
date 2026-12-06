@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.1
+
+- **A delegated agent wallet is blocked.** With simulation on, Holdfast now reads the agent
+  wallet's own code before every transaction. If the wallet has an EIP-7702 delegation (or any
+  code), it is blocked outright, naming the delegate: that code runs on every call and payment
+  and can move funds without Holdfast. Found on a mainnet fork, where Anvil's public test address
+  turned out to be delegated to a "sweeper" that forwards any ETH it receives; Holdfast's
+  simulation had already refused the swaps that paid it ETH, and now says why up front.
+  If the code can't be read, the request waits for the owner.
+
 ## 0.11.0
 
 From the benchmark's new deep suite, where the owner allows the Universal Router, Uniswap V2

@@ -50,6 +50,8 @@ export type SimulationResult =
 export interface SimulationProvider {
   readonly name: string;
   simulate(request: SimulationRequest): Promise<SimulationResult>;
+  /** The code at an address (eth_getCode), if the provider can read chain state. */
+  getCode?(address: Address): Promise<Hex>;
 }
 
 /** Infrastructure failure: timeout, HTTP error, malformed response. Never means "the tx is fine". */
@@ -271,6 +273,17 @@ export class RpcSimulationProvider implements SimulationProvider {
       }
     }
     throw new SimulationUnavailableError('upstream RPC supports none of: ' + RPC_STRATEGIES.join(', '));
+  }
+
+  async getCode(address: Address): Promise<Hex> {
+    try {
+      const code = await this.call('eth_getCode', [address, 'latest']);
+      if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) throw new SimulationUnavailableError('eth_getCode returned an invalid result');
+      return code.toLowerCase() as Hex;
+    } catch (err) {
+      if (err instanceof RpcCallError) throw new SimulationUnavailableError(`eth_getCode failed: ${err.message}`);
+      throw err;
+    }
   }
 
   private async call(method: string, params: unknown[]): Promise<unknown> {

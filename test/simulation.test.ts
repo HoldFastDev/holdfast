@@ -580,3 +580,48 @@ describe('uniswap helpers', () => {
     expect(parseV3Path('0x1234')).toBeNull();
   });
 });
+
+describe('agent wallet with code (EIP-7702 delegation)', () => {
+  const SWEEPER: Address = '0x8a67b5020ee254ef48e3b6a04927f39baf7e408a';
+  const pay = () => tx({ data: encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [TREASURY, usdc(10)] }) });
+  class CodeSimulator extends MockSimulator {
+    constructor(private readonly code: () => Promise<Hex>) {
+      super(() => ok(t('erc20', USDC, AGENT, TREASURY, usdc(10))));
+    }
+    getCode(): Promise<Hex> {
+      return this.code();
+    }
+  }
+
+  it('a delegated agent wallet is blocked with the delegate named, before anything is simulated', async () => {
+    const sim = new CodeSimulator(async () => `0xef0100${SWEEPER.slice(2)}`);
+    const r = await engineWith(sim).evaluate(pay());
+    expect(r.verdict).toBe('BLOCK_CRITICAL');
+    expect(rules(r)).toEqual(['agentCode']);
+    expect(r.findings[0]!.message).toContain(getAddress(SWEEPER));
+    expect(sim.requests).toHaveLength(0);
+  });
+
+  it('any other code on the agent address is blocked too', async () => {
+    expect((await engineWith(new CodeSimulator(async () => '0x6080604052')).evaluate(pay())).verdict).toBe('BLOCK_CRITICAL');
+  });
+
+  it('a plain account goes on to simulation as usual', async () => {
+    const sim = new CodeSimulator(async () => '0x');
+    expect((await engineWith(sim).evaluate(pay())).verdict).toBe('ALLOW');
+    expect(sim.requests).toHaveLength(1);
+  });
+
+  it('if the code cannot be read, a human decides', async () => {
+    const r = await engineWith(new CodeSimulator(async () => Promise.reject(new SimulationUnavailableError('down')))).evaluate(pay());
+    expect(r.verdict).toBe('REQUIRE_HUMAN_APPROVAL');
+    expect(rules(r)).toEqual(['simulation']);
+  });
+
+  it('RpcSimulationProvider reads the code with eth_getCode', async () => {
+    const server = jsonRpcServer({ eth_getCode: () => ({ result: `0xEF0100${SWEEPER.slice(2)}` }) });
+    const p = new RpcSimulationProvider({ url: 'http://node', timeoutMs: 1000, fetch: server.fetchImpl });
+    expect(await p.getCode(AGENT)).toBe(`0xef0100${SWEEPER.slice(2)}`);
+    expect(server.calls).toEqual(['eth_getCode']);
+  });
+});
