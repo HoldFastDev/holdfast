@@ -72,7 +72,9 @@ other address goes to a human.
 | `PERMIT2_PERMIT`, `…_BATCH` | spender whitelisted, amount within `maxSingleApprovalUsd`, signature deadline within `maxSignatureLifetimeSec` |
 | `SWEEP`, `TRANSFER`, `PAY_PORTION`, `WRAP_ETH`, `UNWRAP_WETH` | recipient is the agent or an allowed recipient |
 | `BALANCE_CHECK_ERC20` | allowed (read-only) |
-| `V4_SWAP`, `EXECUTE_SUB_PLAN`, position-manager and anything else | REQUIRE_HUMAN_APPROVAL |
+| `V4_SWAP` | each V4 action decoded (see below) |
+| `EXECUTE_SUB_PLAN` | its commands are checked inline, sharing the router balance (two levels at most) |
+| position-manager calls and anything else | REQUIRE_HUMAN_APPROVAL |
 
 Across the whole plan: nothing the agent sent or pulled in may be left in the router (anyone can
 sweep it), a command with the allow-revert flag is refused, every input must be canonically
@@ -80,6 +82,24 @@ encoded, and with `enforceMinOutput` the value guaranteed back to the agent and 
 recipients (swap minimums, sweep and unwrap floors) must be at least `maxSlippageBps` of the value
 put in. An interface fee taken with `PAY_PORTION` is fine if the fee address is in
 `allowedRecipients` and the sweep floor after it still meets that bound.
+
+### Uniswap V4
+
+Inside a `V4_SWAP` command, swaps (`SWAP_EXACT_IN_SINGLE`, `SWAP_EXACT_IN`, `SWAP_EXACT_OUT_SINGLE`,
+`SWAP_EXACT_OUT`, in the original and the later `minHopPriceX36` struct layouts) create debts and
+credits. Each swap's own limits are enforced on-chain, so the debt is a worst case (amountIn or
+amountInMaximum) and the credit a guarantee (amountOutMinimum or amountOut).
+
+| Action | Check |
+| --- | --- |
+| `SETTLE`, `SETTLE_ALL`, `SETTLE_PAIR`, `CLOSE_CURRENCY` | a token debt paid by the agent counts as spend; ETH is always paid from the router's balance (the ETH sent with the call) |
+| `TAKE`, `TAKE_PORTION`, `TAKE_PAIR` | recipient is the agent, the router or an allowed recipient |
+| `TAKE_ALL` | to the agent |
+| `CLEAR_OR_TAKE` | with an amountMax above 0, the output may be given up to the pool: no guarantee is counted |
+| `SWEEP` | recipient is the agent or an allowed recipient |
+| a pool whose hook is not in `allowedContracts`; liquidity, position and other actions | REQUIRE_HUMAN_APPROVAL |
+
+The plan-level rules above apply across V4 and the other commands together.
 
 All USD math is fixed-point bigint and rounds valuations up. Approving zero is treated as a
 revocation and allowed. Approvals do not count toward the spend limits.
@@ -176,6 +196,7 @@ fields:
 | `enforceMinOutput` | off | Swap `amountOutMinimum` / `amountInMaximum` must be within `maxSlippageBps` of configured prices (blocks sandwichable swaps) |
 | `uniswapV2Routers`, `uniswapV2Factory`, `uniswapV2PairInitCodeHash` | Ethereum V2 | V2 swap decoding and pair derivation |
 | `universalRouters` | none | Universal Routers whose `execute()` plans are decoded (see above) |
+| `uniswapV4PoolManager` | Ethereum's | Uniswap V4 PoolManager; without one, V4 swaps go to a human |
 
 Environment: `INTERCEPT_RATE_LIMIT_PER_MINUTE` (30) and `MAX_PENDING_APPROVALS_PER_AGENT` (5).
 Unknown agentIds are refused, and only one signing/broadcast call is allowed per batch.
@@ -387,7 +408,7 @@ reverts using a mock simulator. It also tests each provider's response parsing w
 transport. `test/approvals.test.ts` covers approval expiry, unauthorized Telegram users,
 double-click idempotency, spend recording on approval and freeze/unfreeze, using a fake
 Telegram transport. `test/redTeam.test.ts` proves every attack vector in AUDIT.md is blocked.
-`test/universalRouter.test.ts` covers Universal Router plans (normal swaps, wraps, fees and split
+`test/universalRouter.test.ts` and `test/uniswapV4.test.ts` cover Universal Router plans, V4 swaps and sub-plans (normal swaps, wraps, fees and split
 routes allowed; 27 ways of moving value out of a plan refused) and `test/routerRecipients.test.ts`
 the routers that read address(1) and address(2) literally, plus V2 native-currency swaps.
 `test/store.test.ts` covers durability (limits and freezes survive restarts, interrupted

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0
+
+- **Uniswap V4 swaps are decoded.** A Universal Router `V4_SWAP` command is read action by action
+  (swaps, settle, take, take-portion, take-pair, close, clear-or-take, sweep), in both struct
+  layouts that deployed routers use. Swaps create debts and credits; Holdfast follows them through
+  the plan with the router's balance: the agent pays only through settle actions it can see, the
+  output may only be collected by the agent or an allowed recipient, nothing may be left in the
+  router, and the plan as a whole must meet the slippage floor. Pools with a hook contract the
+  owner hasn't listed in `allowedContracts`, and liquidity or position actions, go to the owner.
+- **Sub-plans are checked inline.** `EXECUTE_SUB_PLAN` used to go to the owner; its commands are now
+  checked as if written in the plan, sharing the same router balance (up to two levels deep). A
+  sub-plan marked allow-revert is refused like any other allow-revert command.
+- New policy field `uniswapV4PoolManager` (Ethereum's is the default). Tokens the agent pays into a
+  V4 swap go to the PoolManager, which the simulation check now accepts for those tokens only.
+
 ## 0.11.1
 
 - **A delegated agent wallet is blocked.** With simulation on, Holdfast now reads the agent

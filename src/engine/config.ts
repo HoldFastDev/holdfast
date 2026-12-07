@@ -36,6 +36,8 @@ export interface AgentPolicy {
   uniswapV2Routers: ReadonlySet<AddressKey>;
   /** Uniswap Universal Routers whose execute() command plans are decoded (commands 0x00–0x0e). */
   universalRouters: ReadonlySet<AddressKey>;
+  /** Uniswap V4's PoolManager (it holds every V4 pool); null where it isn't known for the chain. */
+  uniswapV4PoolManager: AddressKey | null;
   permit2: AddressKey;
   wrappedNative: AddressKey | null;
   /** 18-decimal fixed point. */
@@ -80,6 +82,8 @@ const SIGN_IN_HOST = /^(?=.{1,253}(?::\d{1,5})?$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61
 /** Uniswap V3 canonical factory (Ethereum, Arbitrum, Optimism, Polygon) and pool init code hash. */
 export const UNISWAP_V3_FACTORY: Address = '0x1F98431c8aD98523631AE4a59f267346ea31F984';
 export const UNISWAP_V3_POOL_INIT_CODE_HASH: Hex = '0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54';
+/** Uniswap V4 PoolManager on Ethereum (it differs by chain; set uniswapV4PoolManager elsewhere). */
+export const UNISWAP_V4_POOL_MANAGER_MAINNET: Address = '0x000000000004444c5dc75cB358380D2e3dE08A90';
 /** Uniswap V2 canonical factory (Ethereum) and pair init code hash. */
 export const UNISWAP_V2_FACTORY: Address = '0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f';
 export const UNISWAP_V2_PAIR_INIT_CODE_HASH: Hex = '0x96e8ac4277198ff8b6f785478aa9a39f403cb768dd02cbee326c3e7da348845f';
@@ -275,6 +279,12 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     uniswapV3Routers: readAddressSet(raw.uniswapV3Routers, `${p}.uniswapV3Routers`, false),
     uniswapV2Routers: readAddressSet(raw.uniswapV2Routers, `${p}.uniswapV2Routers`, false),
     universalRouters: readAddressSet(raw.universalRouters, `${p}.universalRouters`, false),
+    uniswapV4PoolManager:
+      raw.uniswapV4PoolManager !== undefined
+        ? addressKey(readAddress(raw.uniswapV4PoolManager, `${p}.uniswapV4PoolManager`))
+        : chainId === 1
+          ? addressKey(UNISWAP_V4_POOL_MANAGER_MAINNET)
+          : null,
     permit2: addressKey(raw.permit2 === undefined ? PERMIT2_ADDRESS : readAddress(raw.permit2, `${p}.permit2`)),
     wrappedNative: raw.wrappedNative === undefined ? null : addressKey(readAddress(raw.wrappedNative, `${p}.wrappedNative`)),
     nativePrice: readFixed(raw.nativeUsdPrice, PRICE_DECIMALS, `${p}.nativeUsdPrice`, { positive: true }),

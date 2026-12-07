@@ -31,7 +31,7 @@ import { counterpartiesOf, EMPTY_THREAT_INTEL, LOOKALIKE_CHARS, lookalikeOf, tru
 import { validateTypedDataSchema } from './typedDataSchema.js';
 import type { Finding, RuleId, SimulationReport, SimulationSummaryEntry, Verdict } from './types.js';
 import { parseV3Path, uniswapV2PairAddress, uniswapV3PoolAddress } from './uniswap.js';
-import { decodeUniversalRouterPlan, UR_CONTRACT_BALANCE } from './universalRouter.js';
+import { decodeUniversalRouterPlan, decodeV4Actions, UR_CONTRACT_BALANCE, V4_OPEN_DELTA, type UrCommand } from './universalRouter.js';
 import { microToUsd, valueInMicroUsd } from './usd.js';
 
 export type { Finding, RuleId, SimulationReport, SimulationSummaryEntry, Verdict } from './types.js';
@@ -907,243 +907,508 @@ export class PolicyEngine {
       ctx.nativeRemaining = 0n;
     }
 
-    for (const [i, cmd] of plan.entries()) {
-      const label = `Universal Router ${cmd.name} (command ${i + 1})`;
-      a.calls.push(`universalRouter.${cmd.name}`);
-      if (!cmd.ok) {
-        if (cmd.reason === 'dirty') a.reject('encoding', `${label}: non-canonical input encoding`);
-        else a.review('calldata', `${label} is not decoded; a human must check it`);
-        continue;
-      }
-      if (cmd.allowRevert) {
-        a.reject('calldata', `${label} is marked allow-revert: it could fail silently and drop its output or guarantee`);
-        continue;
-      }
-      if (cmd.reservedBits) a.review('calldata', `${label}: command byte has reserved bits set`);
-      const x = cmd.args;
+    // ── Uniswap V4 ─────────────────────────────────────────────────────────────────────────
+    // A V4_SWAP runs a list of actions inside the PoolManager: swaps create debts (what the
+    // agent owes) and credits (what it is owed), and settle/take actions pay and collect them.
+    // Each swap's own limits (amountIn or amountInMaximum, amountOutMinimum or amountOut) are
+    // enforced on-chain, so they are the bounds: debts are worst cases, credits are guarantees.
+    const v4Swap = (label: string, actionsArg: unknown, paramsArg: unknown): void => {
+      const actions = decodeV4Actions(actionsArg, paramsArg);
+      if (!actions) return a.reject('calldata', `${label}: actions and params do not line up`);
+      if (actions.length === 0) return a.review('calldata', `${label}: no actions`);
+      const poolManager = policy.uniswapV4PoolManager;
+      if (!poolManager) return a.review('calldata', `${label}: no uniswapV4PoolManager is configured for chain ${policy.chainId}`);
 
-      switch (cmd.type) {
-        case 0x00: // V3_SWAP_EXACT_IN
-        case 0x01: // V3_SWAP_EXACT_OUT
-        case 0x08: // V2_SWAP_EXACT_IN
-        case 0x09: {
-          // V2_SWAP_EXACT_OUT
+      const debt = new Map<Asset, bigint>();
+      const credit = new Map<Asset, bigint>();
+      const tokens = new Set<AddressKey>();
+      const owed = (c: Asset): bigint => debt.get(c) ?? 0n;
+      const due = (c: Asset): bigint => credit.get(c) ?? 0n;
+      /** The agent pays: through Permit2 for tokens; ETH always comes from the router's own balance. */
+      const agentPays = (c: Asset, amount: bigint, what: string): void => {
+        if (c === 'native') {
+          take('native', amount);
+          return;
+        }
+        this.addOutflow(a, c, amount, what);
+        inUsd += usd(c, amount);
+      };
+      const deliver = (c: Asset, amount: bigint, to: Dest): void => {
+        if (to === 'router') hold(c, amount, false);
+        else if (to !== null) outUsd += usd(c, amount);
+      };
+      const hooksOk = (hooks: unknown, l: string): boolean => {
+        const h = asAddress(hooks);
+        if (h === null) {
+          a.reject('calldata', `${l}: malformed hook address`);
+          return false;
+        }
+        if (h !== ZERO_ADDRESS && !policy.allowedContracts.has(h)) {
+          a.review('calldata', `${l}: the pool uses hook contract ${show(h)}, which is not in allowedContracts`);
+        }
+        return true;
+      };
+
+      for (const act of actions) {
+        const l = `${label} › ${act.name}`;
+        a.calls.push(`universalRouter.V4.${act.name}`);
+        if (!act.ok) {
+          if (act.reason === 'dirty') a.reject('encoding', `${l}: non-canonical encoding`);
+          else a.review('calldata', `${l} is not a swap action; a human must check it`);
+          continue;
+        }
+
+        if (act.swap) {
+          const s = act.swap;
+          let tokenIn: Asset | null;
+          let tokenOut: Asset | null;
+          if (s.kind === 'single') {
+            if (!hooksOk(s.pool.hooks, l)) continue;
+            const c0 = assetOf(s.pool.currency0);
+            const c1 = assetOf(s.pool.currency1);
+            if (!c0 || !c1 || typeof s.zeroForOne !== 'boolean') {
+              a.reject('calldata', `${l}: malformed pool key`);
+              continue;
+            }
+            [tokenIn, tokenOut] = s.zeroForOne ? [c0, c1] : [c1, c0];
+          } else {
+            if (s.hops.length === 0) {
+              a.reject('calldata', `${l}: empty path`);
+              continue;
+            }
+            if (!s.hops.every((h) => hooksOk(h.hooks, l))) continue;
+            const hopAssets = s.hops.map((h) => assetOf(h.currency));
+            const start = assetOf(s.currency);
+            if (start === null || hopAssets.some((h) => h === null)) {
+              a.reject('calldata', `${l}: malformed path`);
+              continue;
+            }
+            // Exact-in: currencyIn → hops. Exact-out: hops → currencyOut, so the input is the first hop.
+            [tokenIn, tokenOut] = s.exactIn ? [start, hopAssets[hopAssets.length - 1]!] : [hopAssets[0]!, start];
+            for (const h of hopAssets) if (h && h !== 'native') tokens.add(h);
+          }
+          const amount = asUint(s.amount);
+          const bound = asUint(s.bound);
+          if (amount === null || bound === null) {
+            a.reject('calldata', `${l}: malformed amounts`);
+            continue;
+          }
           swaps += 1;
-          const v3 = cmd.type <= 0x01;
-          const exactIn = cmd.type === 0x00 || cmd.type === 0x08;
-          let tokenIn: AddressKey;
-          let tokenOut: AddressKey;
-          let pools: { pool: AddressKey; tokens: AddressKey[] }[];
-          if (v3) {
-            const hops = parseV3Path(x[3]);
-            if (!hops || hops.length === 0) {
-              a.reject('calldata', `${label}: malformed path`);
-              continue;
-            }
-            // Exact-output paths are encoded tokenOut → … → tokenIn.
-            const first = hops[0]!;
-            const last = hops[hops.length - 1]!;
-            [tokenIn, tokenOut] = exactIn ? [first.tokenA, last.tokenB] : [last.tokenB, first.tokenA];
-            pools = hops.map((h) => ({
-              pool: uniswapV3PoolAddress(policy.uniswapV3Factory, policy.uniswapV3PoolInitCodeHash, h.tokenA, h.tokenB, h.fee),
-              tokens: [h.tokenA, h.tokenB],
-            }));
+          if (tokenOut === 'native') a.decodedSwap = true;
+          else this.noteSwapRoute(ctx, a, l, tokenOut, []);
+          for (const t of [tokenIn, tokenOut]) if (t !== 'native') tokens.add(t);
+          if (s.exactIn) {
+            // amountIn 0 swaps the whole credit an earlier action left in tokenIn.
+            if (amount === V4_OPEN_DELTA) credit.delete(tokenIn);
+            else debt.set(tokenIn, owed(tokenIn) + amount);
+            credit.set(tokenOut, due(tokenOut) + bound);
           } else {
-            const path = Array.isArray(x[3]) ? x[3].map(asAddress) : null;
-            if (!path || path.length < 2 || path.some((t) => t === null)) {
-              a.reject('calldata', `${label}: malformed path`);
+            if (amount === V4_OPEN_DELTA) {
+              a.review('calldata', `${l}: an exact-output swap sized by an open debt is not decoded`);
               continue;
             }
-            const tokens = path as AddressKey[];
-            [tokenIn, tokenOut] = [tokens[0]!, tokens[tokens.length - 1]!];
-            pools = tokens.slice(1).map((tokenB, j) => ({
-              pool: uniswapV2PairAddress(policy.uniswapV2Factory, policy.uniswapV2PairInitCodeHash, tokens[j]!, tokenB),
-              tokens: [tokens[j]!, tokenB],
-            }));
-          }
-          this.noteSwapRoute(ctx, a, cmd.name, tokenOut, pools);
-
-          // amountIn (exact-in) or amountInMax (exact-out); output = amountOutMin or amountOut.
-          const amountIn = asUint(exactIn ? x[1] : x[2]);
-          const amountOut = asUint(exactIn ? x[2] : x[1]);
-          if (amountIn === null || amountOut === null) {
-            a.reject('calldata', `${label}: malformed amounts`);
-            continue;
-          }
-          if (x[4] === true) {
-            // payerIsUser: pulled straight from the agent through Permit2.
-            if (amountIn >= UR_CONTRACT_BALANCE) {
-              a.reject('calldata', `${label}: pays from the agent an amount set by the router's own balance`);
-              continue;
-            }
-            this.addOutflow(a, tokenIn, amountIn, label);
-            inUsd += usd(tokenIn, amountIn);
-          } else if (exactIn) {
-            take(tokenIn, amountIn === UR_CONTRACT_BALANCE ? null : amountIn);
-          } else {
-            // Exact-output spends *up to* amountInMax: whatever it doesn't use stays in the router.
-            const cur = held.get(tokenIn);
-            if (cur) held.set(tokenIn, { min: cur.min > amountIn ? cur.min - amountIn : 0n, exact: false });
-          }
-          const to = dest(x[0], label);
-          if (to === 'router') hold(tokenOut, amountOut, !exactIn);
-          else if (to !== null) outUsd += usd(tokenOut, amountOut);
-          continue;
-        }
-
-        case 0x02: {
-          // PERMIT2_TRANSFER_FROM: agent → recipient, through the agent's Permit2 allowance.
-          const token = asAddress(x[0]);
-          const amount = asUint(x[2]);
-          if (!token || amount === null) {
-            a.reject('calldata', `${label}: malformed token or amount`);
-            continue;
-          }
-          const to = dest(x[1], label);
-          if (to === 'agent' || to === null) continue;
-          this.addOutflow(a, token, amount, label);
-          if (to === 'router') {
-            hold(token, amount, true);
-            inUsd += usd(token, amount);
+            debt.set(tokenIn, owed(tokenIn) + bound);
+            credit.set(tokenOut, due(tokenOut) + amount);
           }
           continue;
         }
 
-        case 0x0d: {
-          // PERMIT2_TRANSFER_FROM_BATCH
-          const details = Array.isArray(x[0]) ? x[0] : [];
-          for (const d of details) {
-            const [from, toRaw, amountRaw, tokenRaw] = Array.isArray(d) ? d : [];
-            const token = asAddress(tokenRaw);
-            const amount = asUint(amountRaw);
-            if (asAddress(from) !== ctx.from || !token || amount === null) {
-              a.reject('calldata', `${label}: each transfer must be from the agent, with a valid token and amount`);
+        const x = act.args;
+        const c = assetOf(x[0]);
+        if (!c) {
+          a.reject('calldata', `${l}: malformed currency`);
+          continue;
+        }
+        switch (act.type) {
+          case 0x0b: {
+            // SETTLE: pay an amount (0: the whole debt), by the agent or from the router's balance.
+            const amt = asUint(x[1]);
+            if (amt === null || typeof x[2] !== 'boolean') {
+              a.reject('calldata', `${l}: malformed amount`);
               continue;
             }
-            const to = dest(toRaw, label);
+            if (amt >= UR_CONTRACT_BALANCE) {
+              if (x[2]) a.reject('calldata', `${l}: pays from the agent an amount set by the router's own balance`);
+              else take(c, null);
+              debt.delete(c);
+              continue;
+            }
+            const pay = amt === V4_OPEN_DELTA ? owed(c) : amt;
+            if (x[2]) agentPays(c, pay, l);
+            else take(c, pay);
+            debt.set(c, owed(c) > pay ? owed(c) - pay : 0n);
+            continue;
+          }
+          case 0x0c: {
+            // SETTLE_ALL: the agent pays the whole debt, reverting above maxAmount.
+            const max = asUint(x[1]);
+            if (max === null) {
+              a.reject('calldata', `${l}: malformed amount`);
+              continue;
+            }
+            agentPays(c, owed(c) < max ? owed(c) : max, l);
+            debt.delete(c);
+            continue;
+          }
+          case 0x0d: {
+            // SETTLE_PAIR: the agent pays both debts.
+            const c1 = assetOf(x[1]);
+            if (!c1) {
+              a.reject('calldata', `${l}: malformed currency`);
+              continue;
+            }
+            for (const cc of [c, c1]) {
+              agentPays(cc, owed(cc), l);
+              debt.delete(cc);
+            }
+            continue;
+          }
+          case 0x0e: {
+            // TAKE: collect an amount (0: the whole credit) to a recipient.
+            const amt = asUint(x[2]);
+            const to = dest(x[1], l);
+            if (amt === null) {
+              a.reject('calldata', `${l}: malformed amount`);
+              continue;
+            }
+            const got = amt === V4_OPEN_DELTA || amt > due(c) ? due(c) : amt;
+            deliver(c, got, to);
+            credit.set(c, due(c) - got);
+            continue;
+          }
+          case 0x0f: {
+            // TAKE_ALL: the whole credit to the agent, reverting below minAmount.
+            const min = asUint(x[1]);
+            if (min === null) {
+              a.reject('calldata', `${l}: malformed amount`);
+              continue;
+            }
+            deliver(c, due(c) > min ? due(c) : min, 'agent');
+            credit.delete(c);
+            continue;
+          }
+          case 0x10: {
+            // TAKE_PORTION: bips/10,000 of the credit to a recipient (an interface fee, say).
+            const bips = asUint(x[2]);
+            const to = dest(x[1], l);
+            if (bips === null || bips > 10_000n) {
+              a.reject('calldata', `${l}: malformed portion`);
+              continue;
+            }
+            const got = (due(c) * bips) / 10_000n;
+            deliver(c, got, to);
+            credit.set(c, due(c) - got);
+            continue;
+          }
+          case 0x11: {
+            // TAKE_PAIR: both credits to a recipient.
+            const c1 = assetOf(x[1]);
+            const to = dest(x[2], l);
+            if (!c1) {
+              a.reject('calldata', `${l}: malformed currency`);
+              continue;
+            }
+            for (const cc of [c, c1]) {
+              deliver(cc, due(cc), to);
+              credit.delete(cc);
+            }
+            continue;
+          }
+          case 0x12:
+            // CLOSE_CURRENCY: settles a debt from the agent, or takes a credit to the agent.
+            if (owed(c) > 0n) agentPays(c, owed(c), l);
+            if (due(c) > 0n) deliver(c, due(c), 'agent');
+            debt.delete(c);
+            credit.delete(c);
+            continue;
+          case 0x13: {
+            // CLEAR_OR_TAKE: a credit up to amountMax is given up to the pool; above it, taken.
+            const max = asUint(x[1]);
+            if (max === null) {
+              a.reject('calldata', `${l}: malformed amount`);
+              continue;
+            }
+            if (max > 0n) a.review('calldata', `${l}: gives up to ${fmtUsd(usd(c, max))} of ${showAsset(c)} to the pool instead of collecting it`);
+            else deliver(c, due(c), 'agent');
+            credit.delete(c);
+            continue;
+          }
+          case 0x14: {
+            // SWEEP: the router's whole balance of a currency to a recipient.
+            const to = dest(x[1], l);
+            if (to !== null && to !== 'router') take(c, null);
+            continue;
+          }
+        }
+      }
+
+      // Tokens the agent pays in move straight to the PoolManager.
+      if (tokens.size > 0) {
+        a.swapPools.add(poolManager);
+        a.poolTokens.set(poolManager, new Set([...(a.poolTokens.get(poolManager) ?? []), ...tokens]));
+      }
+    };
+
+    const runPlan = (commands: UrCommand[], where: string, nesting: number): void => {
+      for (const [i, cmd] of commands.entries()) {
+        const label = `Universal Router ${where}${cmd.name} (command ${i + 1})`;
+        a.calls.push(`universalRouter.${cmd.name}`);
+        if (!cmd.ok) {
+          if (cmd.reason === 'dirty') a.reject('encoding', `${label}: non-canonical input encoding`);
+          else a.review('calldata', `${label} is not decoded; a human must check it`);
+          continue;
+        }
+        if (cmd.allowRevert) {
+          a.reject('calldata', `${label} is marked allow-revert: it could fail silently and drop its output or guarantee`);
+          continue;
+        }
+        if (cmd.reservedBits) a.review('calldata', `${label}: command byte has reserved bits set`);
+        const x = cmd.args;
+
+        switch (cmd.type) {
+          case 0x00: // V3_SWAP_EXACT_IN
+          case 0x01: // V3_SWAP_EXACT_OUT
+          case 0x08: // V2_SWAP_EXACT_IN
+          case 0x09: {
+            // V2_SWAP_EXACT_OUT
+            swaps += 1;
+            const v3 = cmd.type <= 0x01;
+            const exactIn = cmd.type === 0x00 || cmd.type === 0x08;
+            let tokenIn: AddressKey;
+            let tokenOut: AddressKey;
+            let pools: { pool: AddressKey; tokens: AddressKey[] }[];
+            if (v3) {
+              const hops = parseV3Path(x[3]);
+              if (!hops || hops.length === 0) {
+                a.reject('calldata', `${label}: malformed path`);
+                continue;
+              }
+              // Exact-output paths are encoded tokenOut → … → tokenIn.
+              const first = hops[0]!;
+              const last = hops[hops.length - 1]!;
+              [tokenIn, tokenOut] = exactIn ? [first.tokenA, last.tokenB] : [last.tokenB, first.tokenA];
+              pools = hops.map((h) => ({
+                pool: uniswapV3PoolAddress(policy.uniswapV3Factory, policy.uniswapV3PoolInitCodeHash, h.tokenA, h.tokenB, h.fee),
+                tokens: [h.tokenA, h.tokenB],
+              }));
+            } else {
+              const path = Array.isArray(x[3]) ? x[3].map(asAddress) : null;
+              if (!path || path.length < 2 || path.some((t) => t === null)) {
+                a.reject('calldata', `${label}: malformed path`);
+                continue;
+              }
+              const tokens = path as AddressKey[];
+              [tokenIn, tokenOut] = [tokens[0]!, tokens[tokens.length - 1]!];
+              pools = tokens.slice(1).map((tokenB, j) => ({
+                pool: uniswapV2PairAddress(policy.uniswapV2Factory, policy.uniswapV2PairInitCodeHash, tokens[j]!, tokenB),
+                tokens: [tokens[j]!, tokenB],
+              }));
+            }
+            this.noteSwapRoute(ctx, a, cmd.name, tokenOut, pools);
+
+            // amountIn (exact-in) or amountInMax (exact-out); output = amountOutMin or amountOut.
+            const amountIn = asUint(exactIn ? x[1] : x[2]);
+            const amountOut = asUint(exactIn ? x[2] : x[1]);
+            if (amountIn === null || amountOut === null) {
+              a.reject('calldata', `${label}: malformed amounts`);
+              continue;
+            }
+            if (x[4] === true) {
+              // payerIsUser: pulled straight from the agent through Permit2.
+              if (amountIn >= UR_CONTRACT_BALANCE) {
+                a.reject('calldata', `${label}: pays from the agent an amount set by the router's own balance`);
+                continue;
+              }
+              this.addOutflow(a, tokenIn, amountIn, label);
+              inUsd += usd(tokenIn, amountIn);
+            } else if (exactIn) {
+              take(tokenIn, amountIn === UR_CONTRACT_BALANCE ? null : amountIn);
+            } else {
+              // Exact-output spends *up to* amountInMax: whatever it doesn't use stays in the router.
+              const cur = held.get(tokenIn);
+              if (cur) held.set(tokenIn, { min: cur.min > amountIn ? cur.min - amountIn : 0n, exact: false });
+            }
+            const to = dest(x[0], label);
+            if (to === 'router') hold(tokenOut, amountOut, !exactIn);
+            else if (to !== null) outUsd += usd(tokenOut, amountOut);
+            continue;
+          }
+
+          case 0x02: {
+            // PERMIT2_TRANSFER_FROM: agent → recipient, through the agent's Permit2 allowance.
+            const token = asAddress(x[0]);
+            const amount = asUint(x[2]);
+            if (!token || amount === null) {
+              a.reject('calldata', `${label}: malformed token or amount`);
+              continue;
+            }
+            const to = dest(x[1], label);
             if (to === 'agent' || to === null) continue;
             this.addOutflow(a, token, amount, label);
             if (to === 'router') {
               hold(token, amount, true);
               inUsd += usd(token, amount);
             }
+            continue;
           }
-          continue;
-        }
 
-        case 0x0a: {
-          // PERMIT2_PERMIT: the router submits a Permit2 allowance the agent signed.
-          const [single] = x;
-          const [details, spender, sigDeadline] = Array.isArray(single) ? single : [];
-          const [token, amount] = Array.isArray(details) ? details : [];
-          this.checkApproval(policy, asAddress(token), spender, amount, label, a, 'permit');
-          if (asUint(amount) !== 0n) this.checkSignatureLifetime(policy, sigDeadline, label, a);
-          continue;
-        }
+          case 0x0d: {
+            // PERMIT2_TRANSFER_FROM_BATCH
+            const details = Array.isArray(x[0]) ? x[0] : [];
+            for (const d of details) {
+              const [from, toRaw, amountRaw, tokenRaw] = Array.isArray(d) ? d : [];
+              const token = asAddress(tokenRaw);
+              const amount = asUint(amountRaw);
+              if (asAddress(from) !== ctx.from || !token || amount === null) {
+                a.reject('calldata', `${label}: each transfer must be from the agent, with a valid token and amount`);
+                continue;
+              }
+              const to = dest(toRaw, label);
+              if (to === 'agent' || to === null) continue;
+              this.addOutflow(a, token, amount, label);
+              if (to === 'router') {
+                hold(token, amount, true);
+                inUsd += usd(token, amount);
+              }
+            }
+            continue;
+          }
 
-        case 0x03: {
-          // PERMIT2_PERMIT_BATCH
-          const [batch] = x;
-          const [list, spender, sigDeadline] = Array.isArray(batch) ? batch : [];
-          const entries = Array.isArray(list) ? list : [];
-          if (entries.length === 0) a.reject('permit', `${label}: empty permit batch`);
-          for (const e of entries) {
-            const [token, amount] = Array.isArray(e) ? e : [];
+          case 0x0a: {
+            // PERMIT2_PERMIT: the router submits a Permit2 allowance the agent signed.
+            const [single] = x;
+            const [details, spender, sigDeadline] = Array.isArray(single) ? single : [];
+            const [token, amount] = Array.isArray(details) ? details : [];
             this.checkApproval(policy, asAddress(token), spender, amount, label, a, 'permit');
-          }
-          if (entries.some((e) => Array.isArray(e) && asUint(e[1]) !== 0n)) this.checkSignatureLifetime(policy, sigDeadline, label, a);
-          continue;
-        }
-
-        case 0x04: {
-          // SWEEP: the router's whole balance of a token (or ETH) → recipient, at least amountMin.
-          const asset = assetOf(x[0]);
-          const min = asUint(x[2]);
-          if (!asset || min === null) {
-            a.reject('calldata', `${label}: malformed token or amount`);
+            if (asUint(amount) !== 0n) this.checkSignatureLifetime(policy, sigDeadline, label, a);
             continue;
           }
-          const to = dest(x[1], label);
-          if (to === 'router' || to === null) continue;
-          take(asset, null);
-          outUsd += usd(asset, min);
-          continue;
-        }
 
-        case 0x05: {
-          // TRANSFER: an exact amount of the router's balance → recipient.
-          const asset = assetOf(x[0]);
-          const value = asUint(x[2]);
-          if (!asset || value === null) {
-            a.reject('calldata', `${label}: malformed token or amount`);
+          case 0x03: {
+            // PERMIT2_PERMIT_BATCH
+            const [batch] = x;
+            const [list, spender, sigDeadline] = Array.isArray(batch) ? batch : [];
+            const entries = Array.isArray(list) ? list : [];
+            if (entries.length === 0) a.reject('permit', `${label}: empty permit batch`);
+            for (const e of entries) {
+              const [token, amount] = Array.isArray(e) ? e : [];
+              this.checkApproval(policy, asAddress(token), spender, amount, label, a, 'permit');
+            }
+            if (entries.some((e) => Array.isArray(e) && asUint(e[1]) !== 0n)) this.checkSignatureLifetime(policy, sigDeadline, label, a);
             continue;
           }
-          const to = dest(x[1], label);
-          if (to === 'router' || to === null) continue;
-          outUsd += usd(asset, take(asset, value));
-          continue;
-        }
 
-        case 0x06: {
-          // PAY_PORTION: bips/10,000 of the router's balance → recipient (e.g. an interface fee).
-          const asset = assetOf(x[0]);
-          const bips = asUint(x[2]);
-          if (!asset || bips === null || bips > 10_000n) {
-            a.reject('calldata', `${label}: malformed token or portion`);
+          case 0x04: {
+            // SWEEP: the router's whole balance of a token (or ETH) → recipient, at least amountMin.
+            const asset = assetOf(x[0]);
+            const min = asUint(x[2]);
+            if (!asset || min === null) {
+              a.reject('calldata', `${label}: malformed token or amount`);
+              continue;
+            }
+            const to = dest(x[1], label);
+            if (to === 'router' || to === null) continue;
+            take(asset, null);
+            outUsd += usd(asset, min);
             continue;
           }
-          const to = dest(x[1], label);
-          if (to === 'router' || to === null) continue;
-          const cur = held.get(asset);
-          const share = cur ? (cur.min * bips) / 10_000n : 0n;
-          if (cur) held.set(asset, { min: cur.min - share, exact: false });
-          outUsd += usd(asset, share);
-          continue;
-        }
 
-        case 0x0b: {
-          // WRAP_ETH: router ETH → WETH for the recipient.
-          const amount = asUint(x[1]);
-          if (amount === null || !policy.wrappedNative) {
-            a.reject('calldata', `${label}: malformed amount, or no wrappedNative configured`);
+          case 0x05: {
+            // TRANSFER: an exact amount of the router's balance → recipient.
+            const asset = assetOf(x[0]);
+            const value = asUint(x[2]);
+            if (!asset || value === null) {
+              a.reject('calldata', `${label}: malformed token or amount`);
+              continue;
+            }
+            const to = dest(x[1], label);
+            if (to === 'router' || to === null) continue;
+            outUsd += usd(asset, take(asset, value));
             continue;
           }
-          const to = dest(x[0], label);
-          if (to === null) continue;
-          const cur = held.get('native');
-          const all = amount === UR_CONTRACT_BALANCE;
-          const exact = all ? (cur?.exact ?? true) : true;
-          const got = take('native', all ? null : amount);
-          const wrapped = all ? got : amount;
-          if (to === 'router') hold(policy.wrappedNative, wrapped, exact);
-          else outUsd += usd('native', got);
-          continue;
-        }
 
-        case 0x0c: {
-          // UNWRAP_WETH: the router's whole WETH balance → ETH for the recipient, at least amountMin.
-          const min = asUint(x[1]);
-          if (min === null || !policy.wrappedNative) {
-            a.reject('calldata', `${label}: malformed amount, or no wrappedNative configured`);
+          case 0x06: {
+            // PAY_PORTION: bips/10,000 of the router's balance → recipient (e.g. an interface fee).
+            const asset = assetOf(x[0]);
+            const bips = asUint(x[2]);
+            if (!asset || bips === null || bips > 10_000n) {
+              a.reject('calldata', `${label}: malformed token or portion`);
+              continue;
+            }
+            const to = dest(x[1], label);
+            if (to === 'router' || to === null) continue;
+            const cur = held.get(asset);
+            const share = cur ? (cur.min * bips) / 10_000n : 0n;
+            if (cur) held.set(asset, { min: cur.min - share, exact: false });
+            outUsd += usd(asset, share);
             continue;
           }
-          const to = dest(x[0], label);
-          if (to === null) continue;
-          const cur = held.get(policy.wrappedNative);
-          held.delete(policy.wrappedNative);
-          if (to === 'router') {
-            if (cur) hold('native', cur.min, cur.exact);
-          } else {
-            outUsd += usd('native', min);
-          }
-          continue;
-        }
 
-        case 0x0e:
-          // BALANCE_CHECK_ERC20: reverts if a balance is too low. Read-only.
-          continue;
+          case 0x0b: {
+            // WRAP_ETH: router ETH → WETH for the recipient.
+            const amount = asUint(x[1]);
+            if (amount === null || !policy.wrappedNative) {
+              a.reject('calldata', `${label}: malformed amount, or no wrappedNative configured`);
+              continue;
+            }
+            const to = dest(x[0], label);
+            if (to === null) continue;
+            const cur = held.get('native');
+            const all = amount === UR_CONTRACT_BALANCE;
+            const exact = all ? (cur?.exact ?? true) : true;
+            const got = take('native', all ? null : amount);
+            const wrapped = all ? got : amount;
+            if (to === 'router') hold(policy.wrappedNative, wrapped, exact);
+            else outUsd += usd('native', got);
+            continue;
+          }
+
+          case 0x0c: {
+            // UNWRAP_WETH: the router's whole WETH balance → ETH for the recipient, at least amountMin.
+            const min = asUint(x[1]);
+            if (min === null || !policy.wrappedNative) {
+              a.reject('calldata', `${label}: malformed amount, or no wrappedNative configured`);
+              continue;
+            }
+            const to = dest(x[0], label);
+            if (to === null) continue;
+            const cur = held.get(policy.wrappedNative);
+            held.delete(policy.wrappedNative);
+            if (to === 'router') {
+              if (cur) hold('native', cur.min, cur.exact);
+            } else {
+              outUsd += usd('native', min);
+            }
+            continue;
+          }
+
+          case 0x10:
+            // V4_SWAP: a Uniswap V4 action list, run against the router's balance.
+            v4Swap(label, x[0], x[1]);
+            continue;
+
+          case 0x21: {
+            // EXECUTE_SUB_PLAN: a nested plan the router runs itself, sharing its balance. Checked inline.
+            const sub = decodeUniversalRouterPlan(x[0], x[1]);
+            if (!sub) {
+              a.reject('calldata', `${label}: malformed sub-plan`);
+              continue;
+            }
+            if (nesting >= 2) {
+              a.review('calldata', `${label}: sub-plans nested more than twice`);
+              continue;
+            }
+            runPlan(sub, `${where}sub-plan ${i + 1} › `, nesting + 1);
+            continue;
+          }
+
+          case 0x0e:
+            // BALANCE_CHECK_ERC20: reverts if a balance is too low. Read-only.
+            continue;
+        }
       }
-    }
+    };
+    runPlan(plan, '', 0);
 
     const left = [...held.entries()].filter(([, h]) => !(h.exact && h.min === 0n)).map(([asset]) => showAsset(asset));
     if (left.length > 0) {

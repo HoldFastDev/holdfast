@@ -213,10 +213,10 @@ describe('Universal Router: attacks are refused', () => {
 });
 
 describe('Universal Router: what is not decoded goes to a human', () => {
-  it('V4 swaps', async () => {
-    const r = await run([[0x10, '0x1234']]);
+  it('position-manager calls', async () => {
+    const r = await run([[0x14, '0x1234']]);
     expect(r.verdict).toBe('REQUIRE_HUMAN_APPROVAL');
-    expect(msgs(r)).toMatch(/V4_SWAP .* is not decoded/);
+    expect(msgs(r)).toMatch(/V4_POSITION_MANAGER_CALL .* is not decoded/);
   });
   it('a router that is not configured', async () => {
     const r = await run([v3In(MSG_SENDER, usdc(100), eth(0.033), USDC_WETH)], { to: OTHER_UR });

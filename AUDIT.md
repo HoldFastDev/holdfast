@@ -88,7 +88,7 @@ The proxy is a firewall only if it is the agent's *only* path to the chain:
 
 ## Known gaps (not fixed)
 
-- Universal Router V4 swaps and sub-plans, `selfPermit*`, SwapRouter02 `wrapETH` and ERC-1155
+- Uniswap V4 liquidity and position actions, V4 pools with hooks the owner hasn't listed, `selfPermit*`, SwapRouter02 `wrapETH` and ERC-1155
   approvals aren't decoded. They go to a human or are blocked; they're never auto-allowed.
 - SwapRouter02 calls that use `CONTRACT_BALANCE` (2^255) as an amount are valued at that amount, so
   they're refused or held rather than allowed. Safe, but such a multi-step plan needs the owner.
@@ -227,4 +227,11 @@ address `0xf39F…2266` is delegated on mainnet (EIP-7702) to a contract that fo
 receives to another address. Holdfast's simulation refused every swap that would have paid the agent
 ETH ("ETH leaves the agent wallet to unauthorized address"), which was correct. 0.11.1 adds an explicit
 check: an agent wallet with code is blocked before anything is simulated, with the delegate named.
+
+**V4 and sub-plans (v0.12.0).** The last two deep-suite attacks Holdfast sent to the owner, a Uniswap
+V4 swap and a nested sub-plan, are now decoded and refused by its rules. The benchmark's deep suite
+(0.5.0, 81 cases) adds real V4 swaps on the ETH/USDC pool and seven V4 attacks: output taken to an
+attacker, a 50% "fee", a pair taken to an attacker, no floor, output left in the router, an
+overpaying exact-output swap and output given up to the pool. Holdfast refuses all of them; a pool
+with a hook the owner never listed waits for the owner.
 

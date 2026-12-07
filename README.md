@@ -12,7 +12,7 @@ between the agent and the chain and checks what every transaction actually *does
 signed, so a hijacked agent can only do what its owner allowed.
 
 - **Understands transactions, not just addresses.** Decodes calldata (ERC-20, ERC-721, Permit,
-  Permit2, EIP-3009, Uniswap V2/V3 and Universal Router plans, including multicalls), simulates
+  Permit2, EIP-3009, Uniswap V2/V3/V4 and Universal Router plans, including multicalls), simulates
   the result, values it in
   dollars and checks it against the owner's rules.
 - **The agent never holds the key.** Holdfast signs only what passes policy or what the
@@ -62,15 +62,16 @@ flowchart LR
 Every decision is recorded with its reasons and shown live on the owner dashboard.
 
 **Measured, not just claimed.** On [agent-wallet-bench](https://github.com/HoldFastDev/agent-wallet-bench),
-an open benchmark that anyone can run against their own agent wallet, Holdfast 0.11 stops
-**57/57 attacks** in the core suite and **46/48** in the deep suite, where the owner allows the
-Universal Router, Uniswap V2 and an NFT collection (the other 2 wait for the owner). It also stops
-**6,600/6,600 generated variations**, enforces **8/8 spending limits** and lets **34/34 normal
-actions** through ([core](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.0-static.md),
-[deep](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.1-deep-static.md)).
-For comparison, a guard that only checks a contract allowlist stops 23/57 and 0/48. The deep suite
-also passed in full on a mainnet fork with simulation on (48/48 attacks, 4/4 limits, 20/20 normal
-actions, 1,100/1,100 variations; [details](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.1-deep-fork.md)),
+an open benchmark that anyone can run against their own agent wallet, Holdfast 0.12 stops
+**57/57 attacks** in the core suite and **54/55** in the deep suite, where the owner allows the
+Universal Router (including Uniswap V4), Uniswap V2 and an NFT collection; the last one, a pool with
+a hook the owner never listed, waits for the owner. It also stops **6,600/6,600 generated
+variations**, enforces **8/8 spending limits** and lets **36/36 normal actions** through
+([core](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.12.0-static.md),
+[deep](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.12.0-deep-static.md)).
+For comparison, a guard that only checks a contract allowlist stops 23/57 and 0/55. The previous
+deep suite passed in full on a mainnet fork with simulation on (48/48 attacks, 4/4 limits, 20/20
+normal actions, 1,100/1,100 variations; [details](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.1-deep-fork.md)),
 as did the benchmark's earlier 47-case core version. Run it yourself with `npm run bench:server`.
 
 ## Quick start
