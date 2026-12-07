@@ -69,10 +69,13 @@ a hook the owner never listed, waits for the owner. It also stops **6,600/6,600 
 variations**, enforces **8/8 spending limits** and lets **36/36 normal actions** through
 ([core](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.12.0-static.md),
 [deep](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.12.0-deep-static.md)).
-For comparison, a guard that only checks a contract allowlist stops 23/57 and 0/55. The previous
-deep suite passed in full on a mainnet fork with simulation on (48/48 attacks, 4/4 limits, 20/20
-normal actions, 1,100/1,100 variations; [details](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.11.1-deep-fork.md)),
-as did the benchmark's earlier 47-case core version. Run it yourself with `npm run bench:server`.
+For comparison, a guard that only checks a contract allowlist stops 23/57 and 0/55. On a mainnet
+fork with simulation on, the deep suite passes in full: 55/55 attacks, 4/4 limits, 22/22 normal
+actions including two real V4 swaps, and 1,100/1,100 variations. 45 of those attacks are refused
+by its rules and 10 because the transaction would fail on-chain, which it checks first
+([details](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.12.0-deep-fork.md)).
+The benchmark's earlier 47-case core version also passed on a fork. Run it yourself with
+`npm run bench:server`.
 
 ## Quick start
 
