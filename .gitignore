@@ -6,7 +6,3 @@ data/
 demo/policies.demo.json
 keys/
 *.keystore.json
-.run.mts
-.preview.mts
-.mcp.json
-.claude/
