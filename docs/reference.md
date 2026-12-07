@@ -28,7 +28,7 @@ included in responses or logs.
 ## Policy engine
 
 `src/engine/policyEngine.ts` decodes calldata against ERC-20, ERC-721, Permit2, Uniswap V3
-(SwapRouter + SwapRouter02), Uniswap V2, Universal Router and Seaport ABIs with viem and returns `ALLOW`, `REJECT`,
+(SwapRouter + SwapRouter02), Uniswap V2, Universal Router, Seaport, Aave V3 and ERC-4626 ABIs with viem and returns `ALLOW`, `REJECT`,
 `REQUIRE_HUMAN_APPROVAL` or `BLOCK_CRITICAL`. Rules are loaded per agentId from `POLICY_CONFIG_PATH`
 (start from `config/policies.example.json`). A missing or invalid file stops the server.
 
@@ -199,6 +199,8 @@ fields:
 | `uniswapV4PoolManager` | Ethereum's | Uniswap V4 PoolManager; without one, V4 swaps go to a human |
 | `maxOrderLifetimeSec` | 2592000 (30 days) | Seaport orders must end within this window |
 | `orderFeeRecipients` | none | Who a Seaport order may pay besides the agent and `allowedRecipients` (marketplace and creator fees) |
+| `aavePools` | none | Aave V3 Pools whose calls are decoded (see Lending and vaults) |
+| `erc4626Vaults` | none | `{ "<vault>": "<asset>" }`: ERC-4626 vaults whose calls are decoded |
 
 Environment: `INTERCEPT_RATE_LIMIT_PER_MINUTE` (30) and `MAX_PENDING_APPROVALS_PER_AGENT` (5).
 Unknown agentIds are refused, and only one signing/broadcast call is allowed per batch.
@@ -365,6 +367,24 @@ What the order offers counts as spend, so a listing worth more than `softLimitUs
 owner. `cancel()` and `incrementCounter()` are allowed; other Seaport calls, such as buying, go to
 a human.
 
+## Lending and vaults
+
+| Call | Check | Spend |
+| --- | --- | --- |
+| Aave `supply`, `deposit`, `supplyWithPermit` | `onBehalfOf` is the agent or in `allowedRecipients` | the amount |
+| Aave `withdraw` | `to` is the agent or in `allowedRecipients` | only if paid to someone else |
+| Aave `repay`, `repayWithPermit` | `onBehalfOf` is the agent or in `allowedRecipients`; repaying the whole debt (max amount) goes to a human | the amount |
+| Aave `borrow` | always REQUIRE_HUMAN_APPROVAL: the collateral can be liquidated | |
+| Aave `repayWithATokens`, `setUserUseReserveAsCollateral` | the agent's own position only: allowed | |
+| ERC-4626 `deposit`, `mint` | `receiver` is the agent or in `allowedRecipients` | the assets (deposit) or the shares at their configured price (mint) |
+| ERC-4626 `withdraw`, `redeem` | `owner` is the agent; `receiver` is the agent or in `allowedRecipients` | only if paid to someone else |
+| Aave `approveDelegation`, `DelegationWithSig` (credit delegation) | the delegatee must be in `whitelistedSpenders`, and even then a human decides; zero revokes | |
+
+Anything else on a configured pool or vault, and any of these inside a batch, goes to a human.
+Vault shares are also ERC-20 tokens: their transfers and approvals get the usual checks. With
+simulation on, deposited funds move to the aToken or the vault, so list those in
+`allowedContracts`, and price aTokens and vault shares in `tokens`.
+
 ## Remote signers
 
 | `signer.type` | Key lives in | Settings |
@@ -433,6 +453,7 @@ Telegram transport. `test/redTeam.test.ts` proves every attack vector in AUDIT.m
 `test/universalRouter.test.ts` and `test/uniswapV4.test.ts` cover Universal Router plans, V4 swaps and sub-plans (normal swaps, wraps, fees and split
 routes allowed; 27 ways of moving value out of a plan refused) and `test/routerRecipients.test.ts`
 the routers that read address(1) and address(2) literally, plus V2 native-currency swaps.
+`test/lending.test.ts` covers Aave, ERC-4626 vaults and credit delegation, and
 `test/seaport.test.ts` covers OpenSea listings: fair ones signed, and free, underpriced,
 misdirected, criteria, long-lived and bulk-hidden ones refused, signed or made live with `validate()`.
 `test/store.test.ts` covers durability (limits and freezes survive restarts, interrupted

@@ -24,6 +24,9 @@ import {
   UNIVERSAL_ROUTER_ABI,
   SEAPORT_ABI,
   SEAPORT_ADDRESSES,
+  AAVE_POOL_ABI,
+  ERC4626_ABI,
+  CREDIT_DELEGATION_ABI,
 } from './abis.js';
 import { addressKey, type AddressKey, type AgentPolicy, type PolicyConfig } from './config.js';
 import { assessSimulation, type SimulationAssessment } from './simulationPolicy.js';
@@ -119,6 +122,9 @@ const ABIS = {
   universalRouter: UNIVERSAL_ROUTER_ABI,
   weth: WETH_ABI,
   seaport: SEAPORT_ABI,
+  aave: AAVE_POOL_ABI,
+  erc4626: ERC4626_ABI,
+  creditDelegation: CREDIT_DELEGATION_ABI,
 } as const satisfies Record<string, Abi>;
 
 const SEAPORTS: ReadonlySet<AddressKey> = new Set(SEAPORT_ADDRESSES.map(addressKey));
@@ -180,7 +186,9 @@ function familiesFor(policy: AgentPolicy, to: AddressKey): Family[] {
   // approve(address,uint256) and transferFrom(address,address,uint256) share selectors between
   // ERC-20 and ERC-721, so the configured token standard decides which ABI is tried first.
   if (SEAPORTS.has(to)) return ['seaport'];
-  const rest: Family[] = ['router02', 'router', 'v2router', 'universalRouter'];
+  if (policy.aavePools.has(to)) return ['aave'];
+  if (policy.erc4626Vaults.has(to)) return ['erc4626', 'erc20'];
+  const rest: Family[] = ['router02', 'router', 'v2router', 'universalRouter', 'creditDelegation'];
   if (policy.tokens.get(to)?.standard === 'erc721') return ['erc721', 'erc20', 'permit2', ...rest];
   if (to === policy.permit2) return ['permit2', 'erc20', 'erc721', ...rest];
   if (to === policy.wrappedNative) return ['weth', 'erc20', 'erc721', 'permit2', ...rest];
@@ -631,6 +639,12 @@ export class PolicyEngine {
     if (ROUTER_FAMILIES.has(call.family) && !isRouter(ctx.policy, to)) {
       return a.review('calldata', `router function ${call.name} called on ${show(to)}, which is not a configured router`);
     }
+    if (call.family === 'aave' && !ctx.policy.aavePools.has(to)) {
+      return a.review('calldata', `Aave function ${call.name} called on ${show(to)}, which is not a configured aavePool`);
+    }
+    if (call.family === 'erc4626' && !ctx.policy.erc4626Vaults.has(to)) {
+      return a.review('calldata', `vault function ${call.name} called on ${show(to)}, which is not a configured erc4626Vault`);
+    }
     if (call.family === 'seaport' && !SEAPORTS.has(to)) {
       return a.review('calldata', `Seaport function ${call.name} called on ${show(to)}, which is not Seaport`);
     }
@@ -656,7 +670,103 @@ export class PolicyEngine {
         return this.universalRouter(ctx, to, call.args, depth, a);
       case 'seaport':
         return this.seaport(ctx, call.name, call.args, depth, a);
+      case 'aave':
+        return this.aave(ctx, call.name, call.args, depth, a);
+      case 'erc4626':
+        return this.erc4626(ctx, to, call.name, call.args, depth, a);
+      case 'creditDelegation':
+        return this.creditDelegation(ctx.policy, call.args[0], call.args[1], 'Aave approveDelegation', a);
     }
+  }
+
+  /** Who a lending position or a withdrawal may belong to: the agent, or an allowed recipient. */
+  private beneficiary(ctx: CallContext, arg: unknown, label: string, what: string, a: Analysis): AddressKey | null {
+    const who = asAddress(arg);
+    if (who === null) {
+      a.reject('calldata', `${label}: malformed address`);
+      return null;
+    }
+    if (who !== ctx.from && !ctx.policy.allowedRecipients.has(who)) {
+      a.reject('recipient', `${label}: ${what} ${show(who)}, which is not the agent or an allowed recipient`);
+      return null;
+    }
+    return who;
+  }
+
+  /**
+   * Aave V3. Supplying and repaying spend the agent's tokens (they count toward the limits), and
+   * the position or the repaid debt must be the agent's own or an allowed recipient's. Withdrawals
+   * go to the agent or an allowed recipient. Borrowing puts the collateral at risk of liquidation,
+   * so it always goes to the owner.
+   */
+  private aave(ctx: CallContext, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
+    if (depth > 0) return a.review('calldata', `Aave ${fn} inside a batch is not expected`);
+    const asset = asAddress(args[0]);
+    if (asset === null) return a.reject('calldata', `Aave ${fn}: malformed asset`);
+    switch (fn) {
+      case 'supply':
+      case 'deposit':
+      case 'supplyWithPermit':
+        if (this.beneficiary(ctx, args[2], `Aave ${fn}`, 'the deposit would belong to', a) === null) return;
+        return this.addOutflow(a, asset, args[1], `Aave ${fn}`);
+      case 'withdraw': {
+        const to = this.beneficiary(ctx, args[2], 'Aave withdraw', 'sends the withdrawal to', a);
+        if (to !== null && to !== ctx.from) this.addOutflow(a, asset, args[1], 'Aave withdraw');
+        return;
+      }
+      case 'repay':
+      case 'repayWithPermit':
+        if (this.beneficiary(ctx, args[3], `Aave ${fn}`, 'repays the debt of', a) === null) return;
+        if (asUint(args[1]) === maxUint256) return a.review('calldata', `Aave ${fn}: repays the whole debt, an amount only known on-chain`);
+        return this.addOutflow(a, asset, args[1], `Aave ${fn}`);
+      case 'borrow': {
+        const onBehalfOf = asAddress(args[4]);
+        return a.review(
+          'calldata',
+          onBehalfOf === ctx.from
+            ? `Aave borrow: borrowing against the agent's collateral can get it liquidated`
+            : `Aave borrow: borrows against ${String(args[4])}'s collateral through credit delegation`,
+        );
+      }
+      case 'repayWithATokens':
+      case 'setUserUseReserveAsCollateral':
+        return; // the agent's own position only
+      default:
+        a.review('calldata', `unhandled Aave function ${fn}`);
+    }
+  }
+
+  /** ERC-4626 vaults: shares and withdrawn assets go to the agent or an allowed recipient. */
+  private erc4626(ctx: CallContext, vault: AddressKey, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
+    if (depth > 0) return a.review('calldata', `vault ${fn} inside a batch is not expected`);
+    const asset = ctx.policy.erc4626Vaults.get(vault)!;
+    switch (fn) {
+      case 'deposit':
+      case 'mint': {
+        if (this.beneficiary(ctx, args[1], `vault ${fn}`, 'the vault shares would go to', a) === null) return;
+        // deposit names the assets paid in; mint names shares, valued at the shares' configured price.
+        return fn === 'deposit' ? this.addOutflow(a, asset, args[0], 'vault deposit') : this.addOutflow(a, vault, args[0], 'vault mint');
+      }
+      case 'withdraw':
+      case 'redeem': {
+        if (asAddress(args[2]) !== ctx.from) return a.reject('recipient', `vault ${fn}: spends the shares of ${String(args[2])}, not the agent's`);
+        const to = this.beneficiary(ctx, args[1], `vault ${fn}`, 'sends the withdrawal to', a);
+        if (to !== null && to !== ctx.from) this.addOutflow(a, fn === 'withdraw' ? asset : vault, args[0], `vault ${fn}`);
+        return;
+      }
+    }
+  }
+
+  /** Credit delegation: whoever it names can borrow against the agent's collateral. */
+  private creditDelegation(policy: AgentPolicy, delegateeArg: unknown, amountArg: unknown, label: string, a: Analysis): void {
+    const delegatee = asAddress(delegateeArg);
+    const amount = asUint(amountArg);
+    if (delegatee === null || amount === null) return a.reject('approval', `${label}: malformed delegatee or amount`);
+    if (amount === 0n) return; // revoking
+    if (!policy.whitelistedSpenders.has(delegatee)) {
+      return a.reject('approval', `${label}: lets ${show(delegatee)} borrow against the agent's collateral, and it is not whitelisted`);
+    }
+    a.review('approval', `${label}: lets ${show(delegatee)} borrow against the agent's collateral`);
   }
 
   /**
@@ -1570,6 +1680,11 @@ export class PolicyEngine {
       // A signed payment (x402 and similar): valued and counted against the same limits as a transfer.
       if (to !== addressKey(req.from)) a.outflows.push({ asset: verifyingContract, amount: value, label: `EIP-3009 ${primaryType}` });
       return;
+    }
+
+    if (primaryType === 'DelegationWithSig') {
+      this.checkSignatureLifetime(policy, message.deadline, 'Aave DelegationWithSig', a);
+      return this.creditDelegation(policy, message.delegatee, message.value, 'Aave DelegationWithSig', a);
     }
 
     if (/permit/i.test(primaryType) || 'spender' in message) {

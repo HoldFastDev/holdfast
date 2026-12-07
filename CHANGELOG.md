@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.14.0
+
+- **Lending and vaults are checked.** Calls to an Aave V3 Pool in `aavePools` are decoded: a
+  deposit (`supply`, `deposit`, `supplyWithPermit`) must be for the agent or an allowed recipient,
+  a withdrawal must go to one of them, and a repayment may only pay their debt; anything else is
+  refused, because the position or the money would belong to someone else. Deposits and repayments
+  count as spend. Borrowing always goes to the owner: the collateral can be liquidated.
+- ERC-4626 vaults in `erc4626Vaults` (vault → asset) get the same rules: shares are minted to, and
+  withdrawals paid to, the agent or an allowed recipient, and only the agent's own shares can be
+  spent.
+- **Credit delegation is checked.** Aave's `approveDelegation` and `DelegationWithSig` let someone
+  borrow against the agent's collateral: refused for anyone not in `whitelistedSpenders`, and sent
+  to the owner otherwise.
+- New policy fields `aavePools` and `erc4626Vaults`. With simulation on, list the aTokens you use
+  in `allowedContracts` and `tokens` (they hold the deposited funds), and price vault shares in
+  `tokens` at their share price.
+
 ## 0.13.0
 
 - **OpenSea (Seaport) listings are checked.** A signed Seaport order can be filled by anyone until

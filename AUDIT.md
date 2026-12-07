@@ -246,3 +246,15 @@ listing attacks; Holdfast refuses all nine.
 Set it to what the owner would accept, not a stale floor price, and keep `orderFeeRecipients` to
 the marketplace's own fee address. Buying on Seaport is not decoded and always goes to the owner.
 
+**Lending and vaults (v0.14.0).** Before 0.14.0, calls to an allowed Aave Pool or vault were
+unrecognised and went to the owner. Now a deposit on behalf of someone else, a withdrawal or vault
+redemption paid to someone else, repaying someone else's debt and spending someone else's vault
+shares are refused, and borrowing always waits for the owner. Credit delegation, which lets
+another address borrow against the agent's collateral, is refused for anyone not whitelisted.
+The benchmark's deep suite (0.7.0, 106 cases) adds six lending actions, two lending limits and
+seven lending attacks; Holdfast refuses all seven.
+
+**Residual risk:** a vault's share price in `tokens` is set by the owner; a stale price can make a
+fair deposit look like a loss (it then waits for the owner) or hide a small one. Aave's ETH gateway
+and flash loans are not decoded and go to the owner.
+

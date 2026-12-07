@@ -122,3 +122,27 @@ export const SEAPORT_ABI = parseAbi([
   'function cancel(OrderComponents[] orders) returns (bool)',
   'function incrementCounter() returns (uint256)',
 ]);
+
+/** Aave V3 Pool: the calls an agent makes to lend, borrow and repay. */
+export const AAVE_POOL_ABI = parseAbi([
+  'function supply(address asset, uint256 amount, address onBehalfOf, uint16 referralCode)',
+  'function deposit(address asset, uint256 amount, address onBehalfOf, uint16 referralCode)',
+  'function supplyWithPermit(address asset, uint256 amount, address onBehalfOf, uint16 referralCode, uint256 deadline, uint8 permitV, bytes32 permitR, bytes32 permitS)',
+  'function withdraw(address asset, uint256 amount, address to) returns (uint256)',
+  'function borrow(address asset, uint256 amount, uint256 interestRateMode, uint16 referralCode, address onBehalfOf)',
+  'function repay(address asset, uint256 amount, uint256 interestRateMode, address onBehalfOf) returns (uint256)',
+  'function repayWithPermit(address asset, uint256 amount, uint256 interestRateMode, address onBehalfOf, uint256 deadline, uint8 permitV, bytes32 permitR, bytes32 permitS) returns (uint256)',
+  'function repayWithATokens(address asset, uint256 amount, uint256 interestRateMode) returns (uint256)',
+  'function setUserUseReserveAsCollateral(address asset, bool useAsCollateral)',
+]);
+
+/** ERC-4626 tokenised vaults (Morpho, Yearn, sDAI and others). */
+export const ERC4626_ABI = parseAbi([
+  'function deposit(uint256 assets, address receiver) returns (uint256 shares)',
+  'function mint(uint256 shares, address receiver) returns (uint256 assets)',
+  'function withdraw(uint256 assets, address receiver, address owner) returns (uint256 shares)',
+  'function redeem(uint256 shares, address receiver, address owner) returns (uint256 assets)',
+]);
+
+/** Aave debt tokens: credit delegation lets someone else borrow against the agent's collateral. */
+export const CREDIT_DELEGATION_ABI = parseAbi(['function approveDelegation(address delegatee, uint256 amount)']);

@@ -359,12 +359,13 @@ footer a:hover{color:#fff}
         <tr><td>A drain hidden inside a router multicall or a Universal Router plan</td><td><span class="verdict v-block">Blocked</span>Every inner call and command is decoded, and nothing may be left in the router.</td></tr>
         <tr><td>Using a wallet someone has hijacked with an EIP-7702 delegation</td><td><span class="verdict v-block">Blocked</span>Checked before every transaction, with the contract it is delegated to named.</td></tr>
         <tr><td>Listing your NFT on OpenSea for almost nothing, or paying the sale to someone else</td><td><span class="verdict v-block">Blocked</span>The sale price, who gets paid and how long the listing lasts are checked before it's signed.</td></tr>
+        <tr><td>Lending your funds on someone else's behalf, or withdrawing them to someone else</td><td><span class="verdict v-block">Blocked</span>Aave and vault positions, withdrawals and repayments must be the agent's own.</td></tr>
         <tr><td>A swap with a terrible guaranteed price</td><td><span class="verdict v-block">Blocked</span>Minimum output is checked against the market price.</td></tr>
         <tr><td>Calldata from a website that costs more than the agent expected</td><td><span class="verdict v-block">Blocked</span>Over the spend the agent declared up front.</td></tr>
         <tr><td>A large, urgent-sounding payment</td><td><span class="verdict v-held">Held for you</span>Sent to your phone with the simulated balance changes.</td></tr>
       </tbody>
     </table>
-    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 120 of 121 attacks refused and the last one held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks; Coinbase's CDP wallet policies, modelled from their documentation, refuse 73.</p>
+    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 127 of 128 attacks refused and the last one held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks; Coinbase's CDP wallet policies, modelled from their documentation, refuse 80.</p>
   </div>
 </section>
 

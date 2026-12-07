@@ -69,6 +69,10 @@ export interface AgentPolicy {
    * itself receives must still cover the value of what it sells (see maxSlippageBps).
    */
   orderFeeRecipients: ReadonlySet<AddressKey>;
+  /** Aave V3 Pools whose supply / withdraw / borrow / repay calls are decoded. */
+  aavePools: ReadonlySet<AddressKey>;
+  /** ERC-4626 vaults whose deposit / mint / withdraw / redeem calls are decoded → their asset. */
+  erc4626Vaults: ReadonlyMap<AddressKey, AddressKey>;
   /**
    * Check each swap's on-chain floor (amountOutMinimum / amountInMaximum) against configured prices
    * and maxSlippageBps, so a hostile agent can't sign a sandwichable swap.
@@ -135,6 +139,16 @@ function readFixed(value: unknown, decimals: number, path: string, { positive = 
   }
   if (positive && n === 0n) fail(path, 'must be greater than 0');
   return n;
+}
+
+function readVaults(value: unknown, path: string): Map<AddressKey, AddressKey> {
+  const vaults = new Map<AddressKey, AddressKey>();
+  if (value === undefined) return vaults;
+  if (!isObject(value)) fail(path, 'must be an object: { "<vault address>": "<asset address>" }');
+  for (const [vault, asset] of Object.entries(value)) {
+    vaults.set(addressKey(readAddress(vault, path)), addressKey(readAddress(asset, `${path}.${vault}`)));
+  }
+  return vaults;
 }
 
 function readTokens(value: unknown, path: string): Map<AddressKey, TokenPolicy> {
@@ -313,6 +327,8 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     maxSignatureLifetimeSec: typeof lifetime === 'number' ? lifetime : null,
     maxOrderLifetimeSec: orderLifetime,
     orderFeeRecipients: readAddressSet(raw.orderFeeRecipients, `${p}.orderFeeRecipients`, false),
+    aavePools: readAddressSet(raw.aavePools, `${p}.aavePools`, false),
+    erc4626Vaults: readVaults(raw.erc4626Vaults, `${p}.erc4626Vaults`),
     enforceMinOutput: raw.enforceMinOutput === true,
     nativeSymbol,
     uniswapV3Factory: addressKey(
