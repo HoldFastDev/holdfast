@@ -62,6 +62,13 @@ export interface AgentPolicy {
   maxTxFeeUsd: bigint;
   /** If set, permit-style signatures must expire within this many seconds. */
   maxSignatureLifetimeSec: number | null;
+  /** Seaport orders (marketplace listings) the agent signs must end within this many seconds. */
+  maxOrderLifetimeSec: number;
+  /**
+   * Who a Seaport order may pay besides the agent: marketplace and creator fees. What the agent
+   * itself receives must still cover the value of what it sells (see maxSlippageBps).
+   */
+  orderFeeRecipients: ReadonlySet<AddressKey>;
   /**
    * Check each swap's on-chain floor (amountOutMinimum / amountInMaximum) against configured prices
    * and maxSlippageBps, so a hostile agent can't sign a sandwichable swap.
@@ -241,6 +248,11 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     fail(`${p}.maxSignatureLifetimeSec`, 'must be an integer between 60 and 2592000');
   }
 
+  const orderLifetime = raw.maxOrderLifetimeSec ?? 2_592_000;
+  if (typeof orderLifetime !== 'number' || !Number.isInteger(orderLifetime) || orderLifetime < 60 || orderLifetime > 31_536_000) {
+    fail(`${p}.maxOrderLifetimeSec`, 'must be an integer between 60 and 31536000');
+  }
+
   const authToken = raw.authTokenSha256;
   if (authToken !== undefined && (typeof authToken !== 'string' || !/^[0-9a-fA-F]{64}$/.test(authToken))) {
     fail(`${p}.authTokenSha256`, 'must be a hex sha256 digest');
@@ -299,6 +311,8 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     maxSingleTxUsd: raw.maxSingleTxUsd === undefined ? softLimitUsd : readFixed(raw.maxSingleTxUsd, USD_DECIMALS, `${p}.maxSingleTxUsd`),
     maxTxFeeUsd: raw.maxTxFeeUsd === undefined ? 50_000_000n : readFixed(raw.maxTxFeeUsd, USD_DECIMALS, `${p}.maxTxFeeUsd`),
     maxSignatureLifetimeSec: typeof lifetime === 'number' ? lifetime : null,
+    maxOrderLifetimeSec: orderLifetime,
+    orderFeeRecipients: readAddressSet(raw.orderFeeRecipients, `${p}.orderFeeRecipients`, false),
     enforceMinOutput: raw.enforceMinOutput === true,
     nativeSymbol,
     uniswapV3Factory: addressKey(

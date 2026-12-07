@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0
+
+- **OpenSea (Seaport) listings are checked.** A signed Seaport order can be filled by anyone until
+  it ends, which is how most NFT drains work: a "free listing". With Seaport 1.5 or 1.6 in
+  `allowedContracts`, every order the agent signs, every order inside a `BulkOrder` signature and
+  every order it makes live on-chain with `validate()` must be offered by the agent, sell specific
+  items (no "any NFT of the collection" criteria orders, no native ETH), pay only the agent, an
+  allowed recipient or a fee recipient, end within `maxOrderLifetimeSec` (30 days by default), and
+  pay the agent, at the order's lowest price, at least the value of what it sells minus
+  `maxSlippageBps`. What an order offers counts as spend. `cancel()` and `incrementCounter()` are
+  allowed; buying on Seaport goes to the owner.
+- New policy fields `maxOrderLifetimeSec` and `orderFeeRecipients` (for marketplace and creator
+  fees).
+
 ## 0.12.0
 
 - **Uniswap V4 swaps are decoded.** A Universal Router `V4_SWAP` command is read action by action

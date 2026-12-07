@@ -22,6 +22,8 @@ import {
   UNISWAP_V3_SWAP_ROUTER02_ABI,
   UNISWAP_V3_SWAP_ROUTER_ABI,
   UNIVERSAL_ROUTER_ABI,
+  SEAPORT_ABI,
+  SEAPORT_ADDRESSES,
 } from './abis.js';
 import { addressKey, type AddressKey, type AgentPolicy, type PolicyConfig } from './config.js';
 import { assessSimulation, type SimulationAssessment } from './simulationPolicy.js';
@@ -116,7 +118,10 @@ const ABIS = {
   v2router: UNISWAP_V2_ROUTER_ABI,
   universalRouter: UNIVERSAL_ROUTER_ABI,
   weth: WETH_ABI,
+  seaport: SEAPORT_ABI,
 } as const satisfies Record<string, Abi>;
+
+const SEAPORTS: ReadonlySet<AddressKey> = new Set(SEAPORT_ADDRESSES.map(addressKey));
 
 type Family = keyof typeof ABIS;
 const ROUTER_FAMILIES: ReadonlySet<Family> = new Set<Family>(['router', 'router02', 'v2router']);
@@ -174,6 +179,7 @@ function decode(families: readonly Family[], data: Hex): DecodedCall | null {
 function familiesFor(policy: AgentPolicy, to: AddressKey): Family[] {
   // approve(address,uint256) and transferFrom(address,address,uint256) share selectors between
   // ERC-20 and ERC-721, so the configured token standard decides which ABI is tried first.
+  if (SEAPORTS.has(to)) return ['seaport'];
   const rest: Family[] = ['router02', 'router', 'v2router', 'universalRouter'];
   if (policy.tokens.get(to)?.standard === 'erc721') return ['erc721', 'erc20', 'permit2', ...rest];
   if (to === policy.permit2) return ['permit2', 'erc20', 'erc721', ...rest];
@@ -253,6 +259,30 @@ function asUint(v: unknown): bigint | null {
   if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
   if (typeof v === 'string' && /^(?:\d+|0x[0-9a-fA-F]+)$/.test(v)) return BigInt(v);
   return null;
+}
+
+const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
+
+interface SeaportItem {
+  type: bigint;
+  token: AddressKey;
+  id: bigint;
+  start: bigint;
+  end: bigint;
+  recipient: AddressKey | null;
+}
+
+/** A Seaport offer or consideration item from typed data (named fields) or calldata (tuple). */
+function seaportItem(raw: unknown, withRecipient = false): SeaportItem | null {
+  const f = (name: string, i: number): unknown => (isRecord(raw) ? raw[name] : Array.isArray(raw) ? raw[i] : undefined);
+  const type = asUint(f('itemType', 0));
+  const token = asAddress(f('token', 1));
+  const id = asUint(f('identifierOrCriteria', 2));
+  const start = asUint(f('startAmount', 3));
+  const end = asUint(f('endAmount', 4));
+  if (type === null || type > 5n || token === null || id === null || start === null || end === null) return null;
+  const recipient = withRecipient ? asAddress(f('recipient', 5)) : null;
+  return { type, token, id, start, end, recipient };
 }
 
 const show = (key: AddressKey): Address => getAddress(key);
@@ -601,6 +631,9 @@ export class PolicyEngine {
     if (ROUTER_FAMILIES.has(call.family) && !isRouter(ctx.policy, to)) {
       return a.review('calldata', `router function ${call.name} called on ${show(to)}, which is not a configured router`);
     }
+    if (call.family === 'seaport' && !SEAPORTS.has(to)) {
+      return a.review('calldata', `Seaport function ${call.name} called on ${show(to)}, which is not Seaport`);
+    }
     if (call.family === 'permit2' && to !== ctx.policy.permit2) {
       return a.review('calldata', `Permit2 function ${call.name} called on ${show(to)}, which is not Permit2`);
     }
@@ -621,7 +654,24 @@ export class PolicyEngine {
         return this.weth(ctx, call.name, depth, a);
       case 'universalRouter':
         return this.universalRouter(ctx, to, call.args, depth, a);
+      case 'seaport':
+        return this.seaport(ctx, call.name, call.args, depth, a);
     }
+  }
+
+  /**
+   * Seaport on-chain calls. validate() makes orders live without a signature, so each one gets the
+   * same checks as a signed listing. cancel() and incrementCounter() only withdraw orders.
+   */
+  private seaport(ctx: CallContext, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
+    if (depth > 0) return a.review('calldata', `Seaport ${fn} inside a batch is not expected`);
+    if (fn === 'cancel' || fn === 'incrementCounter') return;
+    const orders = Array.isArray(args[0]) ? args[0] : [];
+    if (orders.length === 0) return a.reject('order', 'Seaport validate: no orders');
+    orders.forEach((o, i) => {
+      const parameters = isRecord(o) ? o.parameters : Array.isArray(o) ? o[0] : null;
+      this.checkSeaportOrder(ctx.policy, ctx.from, parameters, `Seaport validate (order ${i + 1})`, a);
+    });
   }
 
   /** WETH deposit()/withdraw(): value only moves between the agent's own ETH and WETH balances. */
@@ -1504,6 +1554,7 @@ export class PolicyEngine {
     }
 
     if (verifyingContract === policy.permit2) return this.permit2TypedData(policy, primaryType, message, a);
+    if (SEAPORTS.has(verifyingContract)) return this.seaportTypedData(policy, addressKey(req.from), primaryType, message, a);
 
     // EIP-3009 (USDC & co): a signature that moves funds by itself, no transaction needed.
     if (/^(Transfer|Receive)WithAuthorization$/.test(primaryType)) {
@@ -1573,6 +1624,100 @@ export class PolicyEngine {
         'permit',
         `Permit2 ${primaryType} is a signature transfer: the spender decides the recipient${'witness' in message ? ' and the witness data is not decoded' : ''}`,
       );
+    }
+  }
+
+  /**
+   * A signed Seaport order is a listing: anyone can fill it until it ends, taking what it offers
+   * and paying what it asks. BulkOrder signs a tree of orders with one signature; every leaf is
+   * checked (empty leaves are padding).
+   */
+  private seaportTypedData(policy: AgentPolicy, agent: AddressKey, primaryType: string, message: Record<string, unknown>, a: Analysis): void {
+    if (primaryType === 'OrderComponents') return this.checkSeaportOrder(policy, agent, message, 'Seaport order', a);
+    if (primaryType === 'BulkOrder') {
+      const leaves: unknown[] = [];
+      const walk = (node: unknown, depth: number): void => {
+        if (Array.isArray(node) && depth < 25) node.forEach((n) => walk(n, depth + 1));
+        else leaves.push(node);
+      };
+      walk(message.tree, 0);
+      const orders = leaves.filter((l) => !(isRecord(l) && isEmptyList(l.offer) && isEmptyList(l.consideration)));
+      if (orders.length === 0) return a.reject('order', 'Seaport BulkOrder: the tree holds no orders');
+      orders.forEach((o, i) => this.checkSeaportOrder(policy, agent, o, `Seaport bulk order (leaf ${i + 1} of ${orders.length})`, a));
+      return;
+    }
+    a.reject('order', `Seaport "${primaryType}" signatures are not orders this policy can check`);
+  }
+
+  private checkSeaportOrder(policy: AgentPolicy, agent: AddressKey, raw: unknown, label: string, a: Analysis): void {
+    if (!isRecord(raw)) return a.reject('order', `${label}: malformed order`);
+    const offerer = asAddress(raw.offerer);
+    if (offerer !== agent) return a.reject('order', `${label}: the offerer ${String(raw.offerer)} is not the agent wallet`);
+
+    const orderType = asUint(raw.orderType);
+    if (orderType === null || orderType > 3n) return a.reject('order', `${label}: order type ${String(raw.orderType)} is not a plain listing (contract orders are not supported)`);
+
+    const start = asUint(raw.startTime);
+    const end = asUint(raw.endTime);
+    const now = BigInt(Math.floor(this.now() / 1000));
+    if (start === null || end === null || end <= start) return a.reject('order', `${label}: malformed start or end time`);
+    if (end <= now) return a.reject('order', `${label}: the order has already ended`);
+    if (end - now > BigInt(policy.maxOrderLifetimeSec)) {
+      a.reject('order', `${label}: the order stays open for ${end - now}s, more than maxOrderLifetimeSec ${policy.maxOrderLifetimeSec}`);
+    }
+
+    const offer = Array.isArray(raw.offer) ? raw.offer : null;
+    const consideration = Array.isArray(raw.consideration) ? raw.consideration : null;
+    if (!offer || !consideration || offer.length === 0) return a.reject('order', `${label}: the order offers nothing or is malformed`);
+
+    // What the agent gives: the most each item can cost over the order's life.
+    let givenUsd = 0n;
+    for (const item of offer) {
+      const it = seaportItem(item);
+      if (!it) return a.reject('order', `${label}: malformed offer item`);
+      const most = it.start > it.end ? it.start : it.end;
+      if (it.type === 0n) return a.reject('order', `${label}: offers native ${policy.nativeSymbol}, which a signature cannot give`);
+      if (it.type === 4n || it.type === 5n) {
+        return a.reject('order', `${label}: offers any item of ${show(it.token)} matching a criteria, not a specific one`);
+      }
+      const tp = policy.tokens.get(it.token);
+      if (it.type === 2n) {
+        if (tp?.standard !== 'erc721') return a.reject('order', `${label}: offers an NFT from ${show(it.token)}, a collection with no configured value`);
+        if (it.start !== 1n || it.end !== 1n) return a.reject('order', `${label}: an ERC-721 item must have an amount of 1`);
+        givenUsd += valueInMicroUsd(1n, 0, tp.price);
+        a.outflows.push({ asset: it.token, amount: 1n, label: `${label}: NFT #${it.id}` });
+      } else if (it.type === 1n) {
+        if (tp?.standard !== 'erc20') return a.reject('order', `${label}: offers ${show(it.token)}, a token with no configured price`);
+        givenUsd += valueInMicroUsd(most, tp.decimals, tp.price);
+        a.outflows.push({ asset: it.token, amount: most, label: `${label}: ${tp.symbol}` });
+      } else {
+        return a.review('order', `${label}: offers ERC-1155 items, which this policy cannot value`);
+      }
+    }
+
+    // What the agent gets: the least each item to the agent can pay. Anything else goes to fees.
+    let receivedUsd = 0n;
+    for (const item of consideration) {
+      const it = seaportItem(item, true);
+      if (!it || it.recipient === null) return a.reject('order', `${label}: malformed consideration item`);
+      const least = it.start < it.end ? it.start : it.end;
+      if (it.recipient !== agent) {
+        if (!policy.orderFeeRecipients.has(it.recipient) && !policy.allowedRecipients.has(it.recipient)) {
+          a.reject('order', `${label}: pays ${show(it.recipient)}, which is not the agent, an allowed recipient or an orderFeeRecipient`);
+        }
+        continue;
+      }
+      if (it.type === 0n || (it.type === 1n && it.token === policy.wrappedNative && !policy.tokens.has(it.token))) {
+        receivedUsd += valueInMicroUsd(least, 18, policy.nativePrice, 'floor');
+        continue;
+      }
+      const tp = policy.tokens.get(it.token);
+      if (it.type === 1n && tp?.standard === 'erc20') receivedUsd += valueInMicroUsd(least, tp.decimals, tp.price, 'floor');
+      else if (it.type === 2n && tp?.standard === 'erc721') receivedUsd += valueInMicroUsd(1n, 0, tp.price, 'floor');
+      else return a.reject('order', `${label}: is paid in ${it.type === 0n ? policy.nativeSymbol : show(it.token)}, which has no configured price, so the sale price cannot be checked`);
+    }
+    if (receivedUsd * 10_000n < givenUsd * BigInt(10_000 - policy.maxSlippageBps)) {
+      a.reject('order', `${label}: sells ${fmtUsd(givenUsd)} of assets for at least ${fmtUsd(receivedUsd)} to the agent, below the maxSlippageBps ${policy.maxSlippageBps} floor`);
     }
   }
 

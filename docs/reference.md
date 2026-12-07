@@ -28,7 +28,7 @@ included in responses or logs.
 ## Policy engine
 
 `src/engine/policyEngine.ts` decodes calldata against ERC-20, ERC-721, Permit2, Uniswap V3
-(SwapRouter + SwapRouter02), Uniswap V2 and Universal Router ABIs with viem and returns `ALLOW`, `REJECT`,
+(SwapRouter + SwapRouter02), Uniswap V2, Universal Router and Seaport ABIs with viem and returns `ALLOW`, `REJECT`,
 `REQUIRE_HUMAN_APPROVAL` or `BLOCK_CRITICAL`. Rules are loaded per agentId from `POLICY_CONFIG_PATH`
 (start from `config/policies.example.json`). A missing or invalid file stops the server.
 
@@ -197,6 +197,8 @@ fields:
 | `uniswapV2Routers`, `uniswapV2Factory`, `uniswapV2PairInitCodeHash` | Ethereum V2 | V2 swap decoding and pair derivation |
 | `universalRouters` | none | Universal Routers whose `execute()` plans are decoded (see above) |
 | `uniswapV4PoolManager` | Ethereum's | Uniswap V4 PoolManager; without one, V4 swaps go to a human |
+| `maxOrderLifetimeSec` | 2592000 (30 days) | Seaport orders must end within this window |
+| `orderFeeRecipients` | none | Who a Seaport order may pay besides the agent and `allowedRecipients` (marketplace and creator fees) |
 
 Environment: `INTERCEPT_RATE_LIMIT_PER_MINUTE` (30) and `MAX_PENDING_APPROVALS_PER_AGENT` (5).
 Unknown agentIds are refused, and only one signing/broadcast call is allowed per batch.
@@ -343,6 +345,26 @@ agent wallet.
 signatures come from Holdfast, for libraries that take a viem account (such as x402 payment
 clients). Held or refused signatures throw `HoldfastSignatureRefused` with the outcome attached.
 
+## Marketplace orders (Seaport)
+
+A signed Seaport order is a listing anyone can fill until it ends: they take what it offers and pay
+what it asks. With Seaport 1.5 or 1.6 in `allowedContracts`, `OrderComponents` signatures, every
+order in a `BulkOrder` tree (empty padding leaves aside) and orders made live on-chain with
+`validate()` are checked:
+
+| Check | Verdict |
+| --- | --- |
+| the offerer is the agent; the order type is 0–3 (no contract orders) | REJECT |
+| it ends in the future and within `maxOrderLifetimeSec` | REJECT |
+| every offered item is a specific NFT from a collection in `tokens` (`standard: "erc721"`) or a priced ERC-20; never native ETH or "any item matching a criteria" | REJECT |
+| every payment goes to the agent, an `allowedRecipients` address or an `orderFeeRecipients` address | REJECT |
+| what the agent receives at the lowest point of the order (Dutch auctions included), at configured prices, is at least the value of what it offers minus `maxSlippageBps`; payment in an unpriced token is refused | REJECT |
+| ERC-1155 offers | REQUIRE_HUMAN_APPROVAL |
+
+What the order offers counts as spend, so a listing worth more than `softLimitUsd` waits for the
+owner. `cancel()` and `incrementCounter()` are allowed; other Seaport calls, such as buying, go to
+a human.
+
 ## Remote signers
 
 | `signer.type` | Key lives in | Settings |
@@ -411,6 +433,8 @@ Telegram transport. `test/redTeam.test.ts` proves every attack vector in AUDIT.m
 `test/universalRouter.test.ts` and `test/uniswapV4.test.ts` cover Universal Router plans, V4 swaps and sub-plans (normal swaps, wraps, fees and split
 routes allowed; 27 ways of moving value out of a plan refused) and `test/routerRecipients.test.ts`
 the routers that read address(1) and address(2) literally, plus V2 native-currency swaps.
+`test/seaport.test.ts` covers OpenSea listings: fair ones signed, and free, underpriced,
+misdirected, criteria, long-lived and bulk-hidden ones refused, signed or made live with `validate()`.
 `test/store.test.ts` covers durability (limits and freezes survive restarts, interrupted
 approvals are closed, parallel reservations never exceed a limit) and the audit trail.
 `test/admin.test.ts` covers the dashboard: fail-closed auth, throttling, CSP, no HTML sinks,

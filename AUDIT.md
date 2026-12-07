@@ -235,3 +235,14 @@ attacker, a 50% "fee", a pair taken to an attacker, no floor, output left in the
 overpaying exact-output swap and output given up to the pool. Holdfast refuses all of them; a pool
 with a hook the owner never listed waits for the owner.
 
+**Marketplace orders (v0.13.0).** Before 0.13.0, a Seaport order on an allowed Seaport went to the
+owner as unrecognised typed data: safe, but the owner had to judge each listing by eye, which is
+how "free listing" drains get approved. Orders are now decoded and checked (sale price against the
+NFT's configured value, who is paid, criteria offers, lifetime, every leaf of a BulkOrder, and
+`validate()` on-chain). The benchmark's deep suite (0.6.0, 91 cases) adds a fair listing and nine
+listing attacks; Holdfast refuses all nine.
+
+**Residual risk:** the sale-price check uses the value the owner configured for the collection.
+Set it to what the owner would accept, not a stale floor price, and keep `orderFeeRecipients` to
+the marketplace's own fee address. Buying on Seaport is not decoded and always goes to the owner.
+

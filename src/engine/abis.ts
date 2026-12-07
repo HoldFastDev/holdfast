@@ -104,3 +104,21 @@ export const UNIVERSAL_ROUTER_ABI = parseAbi([
   'function execute(bytes commands, bytes[] inputs, uint256 deadline) payable',
   'function execute(bytes commands, bytes[] inputs) payable',
 ]);
+
+/** Seaport 1.5 and 1.6 (OpenSea's marketplace contracts): the same addresses on every chain. */
+export const SEAPORT_ADDRESSES: readonly Address[] = [
+  '0x0000000000000068F116a894984e2DB1123eB395', // 1.6
+  '0x00000000000000ADc04C56Bf30aC9d3c0aAF14dC', // 1.5
+];
+
+/** The Seaport functions an agent selling NFTs calls itself. Buying (fulfil*) is not decoded. */
+export const SEAPORT_ABI = parseAbi([
+  'struct OfferItem { uint8 itemType; address token; uint256 identifierOrCriteria; uint256 startAmount; uint256 endAmount; }',
+  'struct ConsiderationItem { uint8 itemType; address token; uint256 identifierOrCriteria; uint256 startAmount; uint256 endAmount; address recipient; }',
+  'struct OrderParameters { address offerer; address zone; OfferItem[] offer; ConsiderationItem[] consideration; uint8 orderType; uint256 startTime; uint256 endTime; bytes32 zoneHash; uint256 salt; bytes32 conduitKey; uint256 totalOriginalConsiderationItems; }',
+  'struct OrderComponents { address offerer; address zone; OfferItem[] offer; ConsiderationItem[] consideration; uint8 orderType; uint256 startTime; uint256 endTime; bytes32 zoneHash; uint256 salt; bytes32 conduitKey; uint256 counter; }',
+  'struct Order { OrderParameters parameters; bytes signature; }',
+  'function validate(Order[] orders) returns (bool)',
+  'function cancel(OrderComponents[] orders) returns (bool)',
+  'function incrementCounter() returns (uint256)',
+]);
