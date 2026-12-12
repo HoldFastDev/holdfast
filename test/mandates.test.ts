@@ -4,7 +4,7 @@
  * person too much, swapping the wrong way, approving more than the task needs, repeating a
  * payment, or acting when nobody asked it to.
  */
-import { encodeFunctionData, type Address, type Hex } from 'viem';
+import { encodeFunctionData, getAddress, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
 import { AAVE_POOL_ABI, ERC20_ABI, UNISWAP_V3_SWAP_ROUTER02_ABI } from '../src/engine/abis.js';
@@ -14,6 +14,7 @@ import {
   MandateError,
   mandateText,
   parseMandate,
+  summarizeEffects,
   verifyMandateSignature,
 } from '../src/engine/mandates.js';
 import { PolicyEngine, type EngineRequest, type PolicyResult } from '../src/engine/policyEngine.js';
@@ -411,5 +412,43 @@ describe('signed mandates', () => {
     const other = await STRANGER.signMessage({ message: mandateText(raw) });
     expect(await failure(raw, other)).toMatch(/not in mandates.issuers/);
     expect(await failure(raw, '0x1234')).toMatch(/65-byte/);
+  });
+});
+
+describe('what a request does, in plain words', () => {
+  const policy = () => setup().policy;
+  const C = (a: Address) => getAddress(a);
+  const key = (a: string) => a.toLowerCase() as `0x${string}`;
+
+  it('reads every kind of effect as a sentence', () => {
+    expect(
+      summarizeEffects(
+        [
+          { kind: 'pay', asset: key(USDC), to: key(TREASURY), amount: 400_000_000n },
+          { kind: 'pay', asset: 'native', to: key(TREASURY), amount: 10n ** 17n },
+          { kind: 'approve', token: key(USDC), spender: key(ROUTER), amount: 50_000_000n },
+          { kind: 'approve', token: key(USDC), spender: key(ROUTER), amount: 2n ** 256n - 1n },
+          { kind: 'approve', token: key(USDC), spender: key(ROUTER), amount: 0n },
+          { kind: 'swap', buy: key(WETH) },
+          { kind: 'call', to: key(POOL), selector: 'eip712:Permit' },
+          { kind: 'call', to: key(POOL), selector: '0xdeadbeef' },
+        ],
+        policy(),
+      ),
+    ).toEqual([
+      `Pays 400 USDC to ${TREASURY}`,
+      `Pays 0.1 ETH to ${TREASURY}`,
+      `Lets ${C(ROUTER)} spend up to 50 USDC`,
+      `Lets ${C(ROUTER)} spend all of the agent's USDC`,
+      `Revokes ${C(ROUTER)}'s permission to spend USDC`,
+      'Swaps into WETH',
+      `Signs a Permit message for ${C(POOL)}`,
+      `Calls 0xdeadbeef on ${C(POOL)}, which Holdfast can't decode`,
+    ]);
+  });
+
+  it('says each thing once', () => {
+    const pay = { kind: 'swap', buy: key(WETH) } as const;
+    expect(summarizeEffects([pay, pay], policy())).toEqual(['Swaps into WETH']);
   });
 });

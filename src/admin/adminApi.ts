@@ -210,6 +210,8 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
       notified: a.notified,
       findings: a.findings.map((f) => ({ rule: f.rule, verdict: f.verdict, message: f.message })),
       simulationSummary: a.simulationSummary,
+      summary: a.summary ?? [],
+      taskNote: a.taskNote ?? null,
     };
   }
 

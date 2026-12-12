@@ -101,6 +101,18 @@ describe('the agent reads its tasks and hands in signed ones', () => {
   });
 });
 
+describe('the owner sees what a held request does', () => {
+  it('describes it in plain words and says whether a task covers it', async () => {
+    const s = stack('optional');
+    await s.send({ to: USDC, data: transfer(TREASURY, usdc(600)) });
+    const [held] = s.queue.pending();
+    expect(held!.summary).toEqual([`Pays 600 USDC to ${TREASURY}`]);
+    expect(held!.taskNote).toBe("Not part of any task you've given this agent");
+    const view = await s.adminJson('GET', '/admin/api/approvals');
+    expect((view.body.pending as Record<string, unknown>[])[0]).toMatchObject({ summary: [`Pays 600 USDC to ${TREASURY}`], taskNote: "Not part of any task you've given this agent" });
+  });
+});
+
 describe('tasks survive a restart', () => {
   it('keeps mandates and their use in the database', async () => {
     const s = stack();

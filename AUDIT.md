@@ -258,3 +258,33 @@ seven lending attacks; Holdfast refuses all seven.
 fair deposit look like a loss (it then waits for the owner) or hide a small one. Aave's ETH gateway
 and flash loans are not decoded and go to the owner.
 
+## Tasks (v0.14.0 to v0.16.0)
+
+A policy has to allow everything an agent may ever do, so a hijacked agent can stay inside it:
+the right payee with the wrong amount, a payment repeated, a swap the wrong way. Tasks bind each
+transaction to something the owner asked for. The properties that matter:
+
+- **Only the owner issues them.** Through the admin API with the owner token (a viewer token can
+  list but not create or revoke), or as a message signed by an address in `mandates.issuers`. A
+  signed task is checked against the exact readable text the owner signed (EIP-191), names its
+  agent, carries an absolute expiry, and its id can be used once, so it can't be replayed, moved to
+  another agent or edited by the agent.
+- **Every task ends.** An expiry is required and capped by `maxLifetimeSec` (default a day).
+- **Matching follows what a transaction does,** using the same decoder as the policy: a payment
+  inside a router batch is still a payment, and anything outside the task (an extra payee, an
+  approval the task doesn't need) makes the whole transaction fail to match.
+- **Use is counted atomically.** Uses and amounts are consumed in one SQLite transaction when a
+  request is allowed; two concurrent requests can't both spend the last use.
+- **A task never widens the policy.** It is a second check; every policy rule still applies.
+- **Revoking permissions always passes,** since it only makes the wallet safer.
+
+The benchmark's tasks suite (0.8.0) found one bug before release: a swap task refused the router
+approval the swap needed, which its documentation said it covered. A swap task now covers approving
+its sell token to a spender in `whitelistedSpenders`, up to what is left to sell.
+
+**Residual risk:** a task bounds what is done, not why; an owner who is fooled into giving a task
+that pays an attacker gets that payment (the policy's recipient rules still apply). Uses are counted
+when a request is signed, so a transaction that never lands still uses its task. A contract
+Holdfast can't decode fits only a task that names that contract and function. A signed task is only
+as good as the owner's reading of the text their wallet shows.
+

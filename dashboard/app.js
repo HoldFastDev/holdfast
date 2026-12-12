@@ -515,10 +515,13 @@
           'div',
           { class: 'approval' },
           h('div', { class: 'approval-head' }, h('span', { class: 'pill amber', text: 'Approval' }), h('span', { class: 'title', text: a.agentId }), h('span', { class: 'spacer' }), cd),
+          (a.summary || []).length ? h('ul', { class: 'does' }, a.summary.map((line) => h('li', { text: line }))) : null,
           h('div', { class: 'reason', text: a.reason }),
           h(
             'dl',
             { class: 'kv' },
+            a.taskNote ? h('dt', { text: 'Task' }) : null,
+            a.taskNote ? h('dd', { text: a.taskNote }) : null,
             h('dt', { text: 'Action' }),
             h('dd', { text: `${a.kind === 'typedData' ? 'Sign typed data' : 'Send transaction'}${a.calls.length ? ` · ${a.calls.join(' → ')}` : ''}` }),
             h('dt', { text: 'Target' }),

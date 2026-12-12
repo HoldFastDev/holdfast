@@ -32,17 +32,27 @@ function summaryLine(e: SimulationSummaryEntry): string {
   return `• ${esc(`${e.delta} ${e.asset} ${value} ${direction}`)} ${code(e.counterparty)}`;
 }
 
-/** The card the owner sees while a request is held. */
+/** A sentence with its addresses as code spans, so they stay copyable and unbroken. */
+function withAddresses(line: string): string {
+  return line
+    .split(/(0x[0-9a-fA-F]{40})/)
+    .map((part, i) => (i % 2 === 1 ? code(part) : esc(part)))
+    .join('');
+}
+
+/** The card the owner sees while a request is held: what it does first, the details after. */
 export function formatApprovalCard(a: PendingApproval): string {
-  const lines = [
-    '⚠️ *Approval required*',
+  const lines = ['⚠️ *Approval required*', '', `*Agent:* ${code(a.agentId)}`];
+  const summary = (a.summary ?? []).slice(0, MAX_SUMMARY_LINES);
+  if (summary.length > 0) lines.push(`*${esc('What it does:')}*`, ...summary.map((l) => `• ${withAddresses(l)}`));
+  if (a.taskNote) lines.push(`*Task:* ${esc(a.taskNote)}`);
+  lines.push(
+    `*${esc("Why it's held:")}* ${esc(a.reason)}`,
     '',
-    `*Agent:* ${code(a.agentId)}`,
     `*Chain ID:* ${esc(a.chainId === null ? 'unknown' : String(a.chainId))}`,
-    `*Reason:* ${esc(a.reason)}`,
     `*Action:* ${esc(a.kind === 'typedData' ? 'Sign typed data' : 'Send transaction')}${a.calls.length > 0 ? ` ${code(a.calls.join(' → '))}` : ''}`,
     `*Target contract:* ${a.target ? code(checksum(a.target)) : esc('(none)')}`,
-  ];
+  );
   if (a.txUsd !== null) lines.push(`*${esc('Value out (incl. max gas):')}* ${esc(usd(a.txUsd))}`);
   if (a.calls.some((c) => c.startsWith('unknown:') || c.startsWith('universalRouter.'))) {
     lines.push(`⚠️ _${esc('Undecoded contract call: simulation is advisory, the contract can behave differently on-chain')}_`);

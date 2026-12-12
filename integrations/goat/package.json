@@ -1,0 +1,44 @@
+{
+  "name": "@holdfastdev/goat",
+  "version": "0.1.0",
+  "description": "Holdfast for GOAT: an EVM wallet client whose every transaction is checked against the owner's policy before it is signed.",
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HoldFastDev/holdfast.git",
+    "directory": "integrations/goat"
+  },
+  "homepage": "https://github.com/HoldFastDev/holdfast/tree/main/integrations/goat",
+  "keywords": ["goat-sdk", "goat", "ai-agents", "wallet", "firewall", "security", "holdfast"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@holdfastdev/holdfast": "^0.15.0"
+  },
+  "peerDependencies": {
+    "@goat-sdk/core": "^0.5.0",
+    "@goat-sdk/wallet-evm": "^0.3.0",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@goat-sdk/core": "0.5.0",
+    "@goat-sdk/wallet-evm": "0.3.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.2",
+    "viem": "2.23.4",
+    "vitest": "^5.1.2",
+    "zod": "^3.23.8"
+  },
+  "publishConfig": { "access": "public" }
+}

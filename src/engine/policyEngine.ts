@@ -29,7 +29,7 @@ import {
   CREDIT_DELEGATION_ABI,
 } from './abis.js';
 import { addressKey, type AddressKey, type AgentPolicy, type PolicyConfig } from './config.js';
-import { InMemoryMandateStore, matchMandates, type Effect, type MandateMatch, type MandateStore } from './mandates.js';
+import { InMemoryMandateStore, matchMandates, summarizeEffects, type Effect, type MandateMatch, type MandateStore } from './mandates.js';
 import { assessSimulation, type SimulationAssessment } from './simulationPolicy.js';
 import { SimulationUnavailableError, type SimulationProvider } from './simulator.js';
 import { InMemorySpendStore, SPEND_WINDOW_MS, type SpendStore } from './spendStore.js';
@@ -59,6 +59,8 @@ export interface PolicyResult {
   simulation: SimulationReport | null;
   /** The owner's task this request was matched to, when mandates are on and one covered it. */
   mandate?: { id: string; task: string } | null;
+  /** What the request does, in plain sentences ("Pays 400 USDC to 0x…"), for the owner. */
+  summary?: string[];
 }
 
 export interface TypedDataPayload {
@@ -576,7 +578,9 @@ export class PolicyEngine {
           ? 'REQUIRE_HUMAN_APPROVAL'
           : 'ALLOW';
     const total = dailyTotal ?? (await this.store.getWindowTotal(agentId, this.now(), SPEND_WINDOW_MS));
+    const policy = this.config.get(agentId);
     return {
+      ...(policy ? { summary: summarizeEffects(a.effects, policy) } : {}),
       verdict,
       findings: a.findings,
       calls: a.calls,

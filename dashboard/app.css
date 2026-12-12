@@ -131,6 +131,8 @@ button { cursor: pointer; }
 .changes li { display: flex; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .changes .neg { color: #fca5a5; font-weight: 600; }
 .changes .pos { color: #86efac; font-weight: 600; }
+.does { list-style: none; margin: 2px 0 6px; padding: 0; display: grid; gap: 4px; font-weight: 600; overflow-wrap: anywhere; }
+.does li::before { content: '→ '; color: var(--amber); }
 .approval-actions { display: flex; gap: 10px; margin-top: 14px; }
 .approval-actions .btn { flex: 1; }
 

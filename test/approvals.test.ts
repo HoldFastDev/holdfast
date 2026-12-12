@@ -553,7 +553,7 @@ describe('Telegram approval card', () => {
     for (const line of [
       '*Agent:* `agent-a`',
       '*Chain ID:* 1',
-      '*Reason:* Soft limit exceeded: transaction value $600 exceeds soft limit $500',
+      "*Why it's held:* Soft limit exceeded: transaction value $600 exceeds soft limit $500",
       '*Action:* Send transaction `erc20.transfer`',
       '*Target contract:* `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`',
       '*Simulated asset changes* \\(rpc:eth\\_simulateV1\\)',
@@ -561,6 +561,23 @@ describe('Telegram approval card', () => {
     ]) {
       expect(text).toContain(line);
     }
+  });
+
+  it('leads with what the request does and how it relates to the tasks', async () => {
+    const h = harness();
+    const { approval } = await holdTx(h);
+    const text = formatApprovalCard({
+      ...approval,
+      summary: ['Pays 600 USDC to 0x2222222222222222222222222222222222222222', 'Lets 0x3333333333333333333333333333333333333333 spend all of the agent\'s USDC'],
+      taskNote: "Not part of any task you've given this agent",
+    });
+    expect(text.split('\n').slice(2, 7)).toEqual([
+      '*Agent:* `agent-a`',
+      '*What it does:*',
+      '• Pays 600 USDC to `0x2222222222222222222222222222222222222222`',
+      "• Lets `0x3333333333333333333333333333333333333333` spend all of the agent's USDC",
+      "*Task:* Not part of any task you've given this agent",
+    ]);
   });
 
   it('edits the card with the live tx hash after approval', async () => {

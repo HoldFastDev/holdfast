@@ -152,6 +152,13 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
     audit({ agentId, type: 'refused', verdict, method, title: `${method} refused`, reason });
   }
 
+
+  /** For the owner: whether a held request fits one of the agent's tasks. */
+  function taskNote(agentId: string, result: PolicyResult): string | null {
+    const mode = deps.mandateMode?.(agentId) ?? 'off';
+    if (mode === 'off' || mode === null) return null;
+    return result.mandate ? `Part of the task "${result.mandate.task}"` : "Not part of any task you've given this agent";
+  }
   async function hold(
     request: JsonRpcRequest,
     intercepted: InterceptedRequest,
@@ -179,6 +186,8 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       txUsd: result.txUsd,
       simulationSummary: result.simulationSummary,
       simulation: result.simulation,
+      summary: result.summary ?? [],
+      taskNote: taskNote(intercepted.agentId, result),
       ...overrides,
       });
     } catch (err) {

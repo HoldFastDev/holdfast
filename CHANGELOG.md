@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.0 (not released yet)
+
+- **Approvals say what a request does.** The Telegram card and the dashboard now open with plain
+  sentences built from the decoded calls ("Pays 600 USDC to 0x2222…", "Lets 0x68b3… spend all of
+  the agent's USDC"), then whether it fits one of the owner's tasks, then why it was held. The
+  technical details follow.
+- **GOAT integration.** `@holdfastdev/goat` is a GOAT EVM wallet client whose key Holdfast holds.
+  See [integrations/goat](integrations/goat).
+
 ## 0.15.0
 
 - **Tasks in the dashboard.** Each agent with tasks turned on shows its active tasks, with what is

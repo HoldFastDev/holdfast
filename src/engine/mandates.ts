@@ -381,6 +381,45 @@ export function describeEffect(e: Effect, policy: AgentPolicy): string {
   }
 }
 
+/** The largest allowance read as "everything": half of uint256 and up. */
+const UNLIMITED = 2n ** 255n;
+
+/**
+ * What a request does, in plain sentences for the owner: "Pays 400 USDC to 0x2222…". Built from the
+ * same decoded effects that tasks are matched against; repeats are dropped.
+ */
+export function summarizeEffects(effects: readonly Effect[], policy: AgentPolicy): string[] {
+  const lines = effects.map((e): string => {
+    switch (e.kind) {
+      case 'pay':
+        return `Pays ${showAmount(e.asset, e.amount, policy)} to ${getAddress(e.to)}`;
+      case 'payout':
+        return `Sends the proceeds of a swap to ${getAddress(e.to)}`;
+      case 'approve':
+        if (e.amount === 0n) return `Revokes ${getAddress(e.spender)}'s permission to spend ${showAsset(e.token, policy)}`;
+        if (e.amount >= UNLIMITED) return `Lets ${getAddress(e.spender)} spend all of the agent's ${showAsset(e.token, policy)}`;
+        return `Lets ${getAddress(e.spender)} spend up to ${showAmount(e.token, e.amount, policy)}`;
+      case 'swap':
+        return `Swaps into ${showAsset(e.buy, policy)}`;
+      case 'deposit':
+        return `Deposits ${showAmount(e.asset, e.amount, policy)} into ${getAddress(e.into)}`;
+      case 'repay':
+        return `Repays ${showAmount(e.asset, e.amount, policy)} of debt at ${getAddress(e.into)}`;
+      case 'withdraw':
+        return `Withdraws from ${getAddress(e.from)}`;
+      case 'list':
+        return `Lists NFTs from ${getAddress(e.collection)} for sale`;
+      case 'manage':
+        return `Changes the agent's position at ${getAddress(e.at)}`;
+      case 'call':
+        return e.selector.startsWith('eip712:')
+          ? `Signs a ${e.selector.slice(7)} message for ${getAddress(e.to)}`
+          : `Calls ${e.selector} on ${getAddress(e.to)}, which Holdfast can't decode`;
+    }
+  });
+  return [...new Set(lines)];
+}
+
 function covers(x: MandateAction, e: Effect, left: bigint, policy: AgentPolicy): boolean {
   switch (e.kind) {
     case 'pay':

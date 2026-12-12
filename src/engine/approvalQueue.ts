@@ -43,6 +43,10 @@ export interface HoldInput {
   txUsd: number | null;
   simulationSummary: SimulationSummaryEntry[];
   simulation: SimulationReport | null;
+  /** What the request does, in plain sentences, from the decoded calls. */
+  summary?: string[];
+  /** How it relates to the owner's tasks, when tasks are on ("Part of the task ..."), else null. */
+  taskNote?: string | null;
   /**
    * Re-checks the request right before broadcast (chain state may have changed while it was held).
    * Returns a blocking reason, or null if it is still safe.

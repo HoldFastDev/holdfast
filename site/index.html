@@ -210,7 +210,7 @@ pre .s{color:#99f6e4}
 pre .k{color:var(--lavender)}
 
 /* control */
-.control-list{list-style:none;margin:44px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:40px}
+.control-list{list-style:none;margin:44px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,1fr);gap:40px 56px}
 .control-list h3{margin:0 0 8px;font-size:18px;letter-spacing:-.015em}
 .control-list p{margin:0;color:var(--soft);font-size:15.5px}
 
@@ -394,7 +394,7 @@ footer a:hover{color:#fff}
         <p>Claude Code, Cursor, Claude Desktop and other MCP clients get wallet tools in one command.</p>
 <pre><span class="k">claude</span> mcp add --transport stdio \
   --env HOLDFAST_URL=<span class="s">http://localhost:8787/v1/rpc/bot</span> \
-  holdfast -- node dist/mcp/stdio.js</pre>
+  holdfast -- npx -y @holdfastdev/holdfast</pre>
       </div>
       <div class="card">
         <h3>Any other agent</h3>
@@ -406,6 +406,7 @@ footer a:hover{color:#fff}
 });</pre>
       </div>
     </div>
+    <p class="fine">Building on an agent framework? <a href="https://github.com/HoldFastDev/holdfast/tree/main/integrations/agentkit">Coinbase AgentKit</a>, <a href="https://github.com/HoldFastDev/holdfast/tree/main/integrations/elizaos">elizaOS</a> and <a href="https://github.com/HoldFastDev/holdfast/tree/main/integrations/goat">GOAT</a> each take one line.</p>
   </div>
 </section>
 
@@ -414,6 +415,7 @@ footer a:hover{color:#fff}
     <h2 id="control-h">You stay in charge.</h2>
     <ul class="control-list">
       <li><h3>Approve from your phone</h3><p>Held requests arrive on Telegram with what the transaction does and its dollar value. One tap sends it. One tap rejects it and freezes the agent.</p></li>
+      <li><h3>Give it a task</h3><p>Tell the agent what it may do right now: pay this invoice, once, within two hours. With tasks on, anything else is refused, even if your rules would allow it.</p></li>
       <li><h3>See every decision</h3><p>A live dashboard shows each request with the reason it was sent, held or blocked, and each agent's spend against its limits.</p></li>
       <li><h3>Change the rules live</h3><p>Edit limits and allowed addresses in the dashboard. Changes apply to the very next request, with a backup of the old rules.</p></li>
     </ul>
