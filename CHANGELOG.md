@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.16.0 (not released yet)
+## 0.16.0
 
 - **Approvals say what a request does.** The Telegram card and the dashboard now open with plain
   sentences built from the decoded calls ("Pays 600 USDC to 0x2222…", "Lets 0x68b3… spend all of
