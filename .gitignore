@@ -6,3 +6,5 @@ data/
 demo/policies.demo.json
 keys/
 *.keystore.json
+# The integrations are libraries: their lock files only pin test dependencies
+integrations/*/package-lock.json
