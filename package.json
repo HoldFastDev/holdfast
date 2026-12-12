@@ -5,7 +5,7 @@
   "description": "Holdfast: the transaction firewall for AI agents that hold crypto. Decodes, simulates and policy-checks every transaction, holds the key, and asks the owner before anything large.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/HoldFastDev/holdfast.git"
+    "url": "git+https://github.com/HoldFastDev/holdfast.git"
   },
   "homepage": "https://holdfastdev.github.io/holdfast/",
   "keywords": [
