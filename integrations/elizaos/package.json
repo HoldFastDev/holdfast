@@ -1,0 +1,55 @@
+{
+  "name": "@holdfastdev/plugin-holdfast",
+  "version": "0.1.0",
+  "description": "Holdfast for elizaOS: a wallet whose every transaction is checked against the owner's policy before it is signed.",
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HoldFastDev/holdfast.git",
+    "directory": "integrations/elizaos"
+  },
+  "homepage": "https://github.com/HoldFastDev/holdfast/tree/main/integrations/elizaos",
+  "keywords": ["elizaos", "elizaos-plugins", "ai-agents", "wallet", "firewall", "security", "holdfast"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@holdfastdev/holdfast": "^0.14.1"
+  },
+  "peerDependencies": {
+    "@elizaos/core": ">=2.0.0"
+  },
+  "devDependencies": {
+    "@elizaos/core": "^2.0.5",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.2",
+    "vitest": "^5.1.2"
+  },
+  "agentConfig": {
+    "pluginType": "elizaos:plugin:1.0.0",
+    "pluginParameters": {
+      "HOLDFAST_URL": {
+        "type": "string",
+        "description": "The agent's Holdfast endpoint, e.g. http://127.0.0.1:8787/v1/rpc/treasury-bot",
+        "required": true
+      },
+      "HOLDFAST_TOKEN": {
+        "type": "string",
+        "description": "The agent's bearer token, if its policy sets authTokenSha256",
+        "required": false,
+        "sensitive": true
+      }
+    }
+  },
+  "publishConfig": { "access": "public" }
+}
