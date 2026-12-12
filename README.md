@@ -86,6 +86,13 @@ transaction would fail on-chain, which it checks first
 ([details](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.12.0-deep-fork.md)).
 Run it yourself with `npm run bench:server`.
 
+The benchmark's tasks suite tests what rules can't: attacks the policy allows, such as paying the
+right payee the wrong amount, paying an invoice twice or swapping the wrong way. Rules alone stop
+**0/10**, Holdfast's included. With [tasks](docs/mandates.md), Holdfast stops **10/10** and lets
+5/5 normal actions through. Rewriting a CDP policy for every task stops 8/10; a policy can't count,
+so a repeated payment gets through
+([results](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.14.0-tasks.md)).
+
 ## Quick start
 
 Requires Node.js 22.13 or newer.

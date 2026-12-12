@@ -362,10 +362,11 @@ footer a:hover{color:#fff}
         <tr><td>Lending your funds on someone else's behalf, or withdrawing them to someone else</td><td><span class="verdict v-block">Blocked</span>Aave and vault positions, withdrawals and repayments must be the agent's own.</td></tr>
         <tr><td>A swap with a terrible guaranteed price</td><td><span class="verdict v-block">Blocked</span>Minimum output is checked against the market price.</td></tr>
         <tr><td>Calldata from a website that costs more than the agent expected</td><td><span class="verdict v-block">Blocked</span>Over the spend the agent declared up front.</td></tr>
+        <tr><td>Something your rules allow but you never asked for: the wrong amount, a payment made twice</td><td><span class="verdict v-block">Blocked</span>With tasks on, every transaction must fit a task you gave the agent.</td></tr>
         <tr><td>A large, urgent-sounding payment</td><td><span class="verdict v-held">Held for you</span>Sent to your phone with the simulated balance changes.</td></tr>
       </tbody>
     </table>
-    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 127 of 128 attacks refused and the last one held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks; Coinbase's CDP wallet policies, modelled from their documentation, refuse 80.</p>
+    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 127 of 128 attacks refused and the last one held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks; Coinbase's CDP wallet policies, modelled from their documentation, refuse 80. On attacks your rules allow, rules alone refuse none; with tasks, Holdfast refuses 10 of 10.</p>
   </div>
 </section>
 

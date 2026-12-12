@@ -388,7 +388,10 @@ function covers(x: MandateAction, e: Effect, left: bigint, policy: AgentPolicy):
     case 'payout':
       return x.type === 'pay' && x.to === e.to;
     case 'approve':
-      return x.type === 'approve' && x.token === e.token && x.spender === e.spender && e.amount <= x.max;
+      if (x.type === 'approve') return x.token === e.token && x.spender === e.spender && e.amount <= x.max;
+      // A swap needs its sell token approved first: to a spender the policy already trusts (a
+      // router, Permit2), for no more than is left to sell.
+      return x.type === 'swap' && x.sell === e.token && policy.whitelistedSpenders.has(e.spender) && e.amount <= left;
     case 'swap':
       return x.type === 'swap' && sameSide(x.buy, e.buy, policy);
     case 'deposit':

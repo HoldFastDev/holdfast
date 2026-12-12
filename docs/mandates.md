@@ -57,7 +57,7 @@ human amounts (`"12.5"`).
 | Action | Covers |
 | --- | --- |
 | `{ "pay": { "to", "token", "max" } }` | Transfers of that token (or ETH) to that address, up to `max` in total |
-| `{ "swap": { "sell", "buy", "maxSell" } }` | Swaps from `sell` to `buy`, selling at most `maxSell` in total, plus the approvals they need. ETH and WETH count as the same |
+| `{ "swap": { "sell", "buy", "maxSell" } }` | Swaps from `sell` to `buy`, selling at most `maxSell` in total. Also covers approving the sell token to a spender in `whitelistedSpenders` (a router, Permit2), up to what is left to sell. ETH and WETH count as the same |
 | `{ "approve": { "token", "spender", "max" } }` | Approvals of that spender up to `max` |
 | `{ "deposit": { "into", "token", "max" } }` | Supplying to an Aave pool or depositing into a vault |
 | `{ "repay": { "into", "token", "max" } }` | Repaying debt on an Aave pool |

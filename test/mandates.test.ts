@@ -213,6 +213,14 @@ describe('required mode: swaps and approvals', () => {
     expect((await s.engine.evaluate(swap(USDC, WETH, usdc(30), eth(0.0099)))).verdict).toBe('ALLOW');
   });
 
+  it('lets a swap task approve what it sells, to a trusted spender, up to what is left', async () => {
+    const s = setup();
+    s.add({ task: 'Buy WETH with 100 USDC', allow: [{ swap: { sell: 'USDC', buy: 'WETH', maxSell: '100' } }], uses: 2 });
+    expect((await s.engine.evaluate(approve(ROUTER, usdc(1000)))).verdict).toBe('REJECT');
+    expect((await s.engine.evaluate(approve(ATTACKER, usdc(100)))).verdict).not.toBe('ALLOW');
+    expect((await s.engine.evaluate(approve(ROUTER, usdc(100)))).verdict).toBe('ALLOW');
+  });
+
   it('allows the approval a task needs, and refuses a bigger one', async () => {
     const s = setup();
     s.add({ task: 'Approve the router for this swap', allow: [{ approve: { token: 'USDC', spender: ROUTER, max: '30' } }] });

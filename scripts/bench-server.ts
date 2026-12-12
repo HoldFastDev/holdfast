@@ -7,12 +7,16 @@
  * With --upstream (an Anvil mainnet fork), requests are simulated and broadcast there, like the
  * real server. Without it, a stub chain accepts every broadcast and nothing is simulated, so only
  * Holdfast's static checks are measured.
+ *
+ * For the bench's tasks suite it also answers bench_setTask, standing in for the owner: it
+ * revokes the agent's tasks and gives it the new one, as the admin API would.
  */
 import { createServer } from 'node:http';
 import { keccak256, type Hex } from 'viem';
 import { ApprovalQueue } from '../src/engine/approvalQueue.js';
 import { ApprovalService } from '../src/engine/approvalService.js';
 import { loadPolicyConfigFile } from '../src/engine/config.js';
+import { MandateService } from '../src/engine/mandateService.js';
 import { PolicyEngine } from '../src/engine/policyEngine.js';
 import { RpcSimulationProvider } from '../src/engine/simulator.js';
 import type { JsonRpcRequest, JsonRpcResponse } from '../src/jsonrpc.js';
@@ -20,6 +24,7 @@ import { createRpcHandler } from '../src/rpcHandler.js';
 import { loadAgentSigners } from '../src/signer/load.js';
 import { ManagedSigning } from '../src/signer/managed.js';
 import { AuditLog } from '../src/store/auditLog.js';
+import { SqliteMandateStore } from '../src/store/mandateStore.js';
 import { openDatabase } from '../src/store/sqlite.js';
 import { ApprovalHistory, SqliteCircuitBreaker, SqliteSpendStore } from '../src/store/stores.js';
 
@@ -49,7 +54,9 @@ const history = new ApprovalHistory(db);
 const spendStore = new SqliteSpendStore(db);
 const breaker = new SqliteCircuitBreaker(db);
 const simulator = upstream ? new RpcSimulationProvider({ url: upstream, timeoutMs: 20_000 }) : null;
-const engine = new PolicyEngine({ config: policies, spendStore, simulator });
+const mandateStore = new SqliteMandateStore(db);
+const engine = new PolicyEngine({ config: policies, spendStore, simulator, mandates: mandateStore });
+const mandates = new MandateService({ store: mandateStore, policyFor: (id) => policies.get(id), audit });
 // Room for every held request in one run, so a full queue never turns a hold into a refusal.
 const queue = new ApprovalQueue({ maxPendingPerAgent: 100 });
 history.attach(queue);
@@ -85,7 +92,9 @@ createServer((req, res) => {
   req.on('data', (chunk) => (body += chunk));
   req.on('end', async () => {
     try {
-      const out = await rpc.handle(JSON.parse(body) as JsonRpcRequest, decodeURIComponent(m[1]!));
+      const request = JSON.parse(body) as JsonRpcRequest;
+      const agentId = decodeURIComponent(m[1]!);
+      const out = request.method === 'bench_setTask' ? setTask(request, agentId) : await rpc.handle(request, agentId);
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
     } catch (err) {
       res.writeHead(500).end(String(err));
@@ -94,6 +103,18 @@ createServer((req, res) => {
 }).listen(port, () => {
   console.log(`bench server: http://localhost:${port}/v1/rpc/<agentId>  (${upstream ? `simulating on ${upstream}` : 'stub chain, no simulation'})`);
 });
+
+/** bench_setTask [task | null]: the owner replaces the agent's task (agent-wallet-bench POLICY-TASKS.md). */
+function setTask(request: JsonRpcRequest, agentId: string): JsonRpcResponse {
+  const fail = (message: string): JsonRpcResponse => ({ jsonrpc: '2.0', id: request.id ?? null, error: { code: -32601, message } });
+  const policy = policies.get(agentId);
+  if (!policy || policy.mandates.mode === 'off') return fail('tasks are off for this agent');
+  for (const s of mandateStore.all(agentId)) if (!s.usage.revoked) mandates.revoke(agentId, s.mandate.id, 'bench');
+  const t = (Array.isArray(request.params) ? request.params[0] : null) as { description: string; actions: unknown[]; uses?: number; expiresInSec: number } | null;
+  if (t === null) return { jsonrpc: '2.0', id: request.id ?? null, result: true };
+  const outcome = mandates.create(agentId, { task: t.description, allow: t.actions, uses: t.uses ?? 1, expiresIn: t.expiresInSec }, 'bench');
+  return outcome.ok ? { jsonrpc: '2.0', id: request.id ?? null, result: true } : fail(`task refused: ${outcome.error}`);
+}
 
 /** Accepts everything, answers like a quiet mainnet node. */
 function stubChain() {
