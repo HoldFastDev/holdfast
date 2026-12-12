@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.15.0 (not released yet)
+## 0.15.0
 
 - **Tasks in the dashboard.** Each agent with tasks turned on shows its active tasks, with what is
   left, how many uses remain and when each ends, and the owner can give a payment or swap task or
