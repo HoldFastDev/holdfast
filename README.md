@@ -111,13 +111,12 @@ Open `http://localhost:8787/dashboard`, then connect an agent.
 ### MCP agents (Claude Code, Cursor, Claude Desktop, …)
 
 ```bash
-npm run build
 claude mcp add --env HOLDFAST_URL=http://localhost:8787/v1/rpc/treasury-bot --transport stdio holdfast \
-  -- node /path/to/holdfast/dist/mcp/stdio.js
+  -- npx -y @holdfastdev/holdfast
 ```
 
 The agent gets `wallet_address`, `get_balance`, `transfer_token`, `send_native`,
-`send_transaction`, `sign_typed_data` and `check_approval`. When something is blocked or waiting
+`send_transaction`, `sign_typed_data`, `list_tasks`, `submit_signed_task` and `check_approval`. When something is blocked or waiting
 for you, the tool result says so plainly and tells the model not to work around it. Setup for
 other clients: [docs/mcp.md](docs/mcp.md).
 

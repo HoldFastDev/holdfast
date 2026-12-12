@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 (not released yet)
+## 0.14.0
 
 - **Tasks (mandates).** The owner can give an agent a task: what it may do, how much, how many
   times, until when. With `mandates.mode` set to `required`, a transaction that fits no active task
@@ -14,6 +14,8 @@
   `submit_signed_task`, SDK methods `tasks()` and `submitSignedTask()`, admin routes under
   `/admin/api/agents/:id/mandates`. Tasks are stored in the database (migration 2) and survive
   restarts; new and revoked tasks are in the audit trail.
+- The MCP server is on npm: `npx -y @holdfastdev/holdfast`, and listed in the official MCP
+  Registry as `io.github.HoldFastDev/holdfast`.
 - Every MCP tool now sets all four behaviour hints (`readOnlyHint`, `destructiveHint`,
   `idempotentHint`, `openWorldHint`), which some MCP directories require.
 - **Lending and vaults are checked.** Calls to an Aave V3 Pool in `aavePools` are decoded: a

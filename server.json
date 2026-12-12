@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.HoldFastDev/holdfast",
+  "title": "Holdfast",
+  "description": "A wallet for AI agents where every transaction is checked against the owner's policy before it is signed.",
+  "repository": {
+    "url": "https://github.com/HoldFastDev/holdfast",
+    "source": "github"
+  },
+  "websiteUrl": "https://holdfastdev.github.io/holdfast/",
+  "version": "0.14.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@holdfastdev/holdfast",
+      "version": "0.14.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "HOLDFAST_URL",
+          "description": "The agent's Holdfast endpoint, e.g. http://127.0.0.1:8787/v1/rpc/treasury-bot",
+          "isRequired": true,
+          "format": "string"
+        },
+        {
+          "name": "HOLDFAST_TOKEN",
+          "description": "The agent's bearer token, if its policy sets authTokenSha256",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

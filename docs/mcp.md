@@ -8,8 +8,8 @@ not a key: the key stays in Holdfast, and so does the decision about what gets s
 
 1. Holdfast is running and the agent has an entry in `config/policies.json` with a
    firewall-held key (`signer`). See the [README](../README.md#quick-start).
-2. Build once: `npm run build`. The server is `dist/mcp/stdio.js`; it needs nothing installed
-   beyond this repo's dependencies.
+2. The MCP server is on npm as `@holdfastdev/holdfast`, so `npx -y @holdfastdev/holdfast` runs it
+   with nothing else to install. From a checkout, `npm run build` and `node dist/mcp/stdio.js` work too.
 
 The server reads two environment variables:
 
@@ -32,7 +32,7 @@ For your own agent:
 
 ```bash
 claude mcp add --env HOLDFAST_URL=http://localhost:8787/v1/rpc/treasury-bot --transport stdio holdfast \
-  -- node /path/to/holdfast/dist/mcp/stdio.js
+  -- npx -y @holdfastdev/holdfast
 ```
 
 Add `--env HOLDFAST_TOKEN=…` if the agent has a token, and `--scope project` to share the setup
@@ -48,8 +48,8 @@ Clients configured with an `mcpServers` JSON file (Cursor's `.cursor/mcp.json`, 
 {
   "mcpServers": {
     "holdfast": {
-      "command": "node",
-      "args": ["/path/to/holdfast/dist/mcp/stdio.js"],
+      "command": "npx",
+      "args": ["-y", "@holdfastdev/holdfast"],
       "env": {
         "HOLDFAST_URL": "http://localhost:8787/v1/rpc/treasury-bot",
         "HOLDFAST_TOKEN": "…"

@@ -1,8 +1,24 @@
 {
-  "name": "holdfast",
+  "name": "@holdfastdev/holdfast",
   "version": "0.14.0",
-  "private": true,
+  "mcpName": "io.github.HoldFastDev/holdfast",
   "description": "Holdfast: the transaction firewall for AI agents that hold crypto. Decodes, simulates and policy-checks every transaction, holds the key, and asks the owner before anything large.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HoldFastDev/holdfast.git"
+  },
+  "homepage": "https://holdfastdev.github.io/holdfast/",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "ai-agents",
+    "crypto",
+    "wallet",
+    "firewall",
+    "ethereum",
+    "security",
+    "policy"
+  ],
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -32,7 +48,8 @@
     "admin:token": "tsx scripts/admin-token.ts",
     "mcp": "tsx src/mcp/stdio.ts",
     "threats:update": "tsx scripts/threats-update.ts",
-    "bench:server": "tsx --env-file=.env scripts/bench-server.ts"
+    "bench:server": "tsx --env-file=.env scripts/bench-server.ts",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -53,5 +70,8 @@
     "README.md",
     "LICENSE.md",
     "docs"
-  ]
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }
