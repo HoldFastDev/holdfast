@@ -75,6 +75,32 @@ export interface ApprovalState {
   error: string | null;
 }
 
+/** A task the owner gave the agent (a mandate). Transactions must fit one when mandates are required. */
+export interface TaskInfo {
+  id: string;
+  task: string;
+  status: 'active' | 'used' | 'expired' | 'revoked';
+  /** What the task allows, as the owner wrote it. */
+  allow: unknown[];
+  maxUsd: number | null;
+  uses: number;
+  used: number;
+  spentUsd: number;
+  expiresAt: string;
+  issuedBy: string;
+  /** Per allowed action, what is left ("30 USDC left to pay"), or null. */
+  remaining?: (string | null)[];
+}
+
+export interface Tasks {
+  /** off: tasks are not used. optional: a matching task lifts the soft-limit hold. required: every transaction must fit a task. */
+  mode: 'off' | 'optional' | 'required';
+  tasks: TaskInfo[];
+}
+
+/** The exact text an owner signs to issue a task (EIP-191). */
+export { mandateText } from '../engine/mandates.js';
+
 export class HoldfastError extends Error {
   override name = 'HoldfastError';
   constructor(
@@ -226,6 +252,22 @@ export class HoldfastClient {
       if (FINAL.has(state.status) || Date.now() >= deadline || options.signal?.aborted) return state;
       await new Promise((r) => setTimeout(r, pollMs));
     }
+  }
+
+  /** The tasks the owner has given this agent that are still active. */
+  async tasks(): Promise<Tasks> {
+    const res = await this.call('holdfast_mandates', []);
+    if ('error' in res) throw new HoldfastError(res.error.message);
+    const r = isRecord(res.result) ? res.result : {};
+    const mode = r.mode === 'optional' || r.mode === 'required' ? r.mode : 'off';
+    return { mode, tasks: Array.isArray(r.mandates) ? (r.mandates as TaskInfo[]) : [] };
+  }
+
+  /** Hands in a task the owner signed (EIP-191 over the canonical task text). The agent cannot create its own. */
+  async submitSignedTask(mandate: Record<string, unknown>, signature: Hex): Promise<TaskInfo> {
+    const res = await this.call('holdfast_submitMandate', [{ mandate, signature }]);
+    if ('error' in res) throw new HoldfastError(res.error.message);
+    return res.result as TaskInfo;
   }
 
   async nativeBalance(): Promise<bigint> {

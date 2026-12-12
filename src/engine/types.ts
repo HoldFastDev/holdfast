@@ -32,7 +32,8 @@ export type RuleId =
   | 'lookalike'
   | 'intent'
   | 'agentCode'
-  | 'order';
+  | 'order'
+  | 'mandate';
 
 export interface Finding {
   rule: RuleId;

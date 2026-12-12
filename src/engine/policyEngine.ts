@@ -29,6 +29,7 @@ import {
   CREDIT_DELEGATION_ABI,
 } from './abis.js';
 import { addressKey, type AddressKey, type AgentPolicy, type PolicyConfig } from './config.js';
+import { InMemoryMandateStore, matchMandates, type Effect, type MandateMatch, type MandateStore } from './mandates.js';
 import { assessSimulation, type SimulationAssessment } from './simulationPolicy.js';
 import { SimulationUnavailableError, type SimulationProvider } from './simulator.js';
 import { InMemorySpendStore, SPEND_WINDOW_MS, type SpendStore } from './spendStore.js';
@@ -56,6 +57,8 @@ export interface PolicyResult {
   simulationSummary: SimulationSummaryEntry[];
   /** Simulation outcome; null when simulation is off or not applicable (typed data, static REJECT). */
   simulation: SimulationReport | null;
+  /** The owner's task this request was matched to, when mandates are on and one covered it. */
+  mandate?: { id: string; task: string } | null;
 }
 
 export interface TypedDataPayload {
@@ -108,6 +111,8 @@ export interface PolicyEngineOptions {
   now?: () => number;
   /** Known scam addresses (DENYLIST_PATH). */
   threats?: ThreatIntel;
+  /** Where mandates (the owner's current tasks for each agent) are kept. */
+  mandates?: MandateStore;
 }
 
 // ───────────────────────────── calldata decoding ─────────────────────────────
@@ -227,6 +232,8 @@ class Analysis {
   readonly findings: Finding[] = [];
   readonly outflows: Outflow[] = [];
   readonly calls: string[] = [];
+  /** What the request does, in the terms mandates are written in (see engine/mandates.ts). */
+  readonly effects: Effect[] = [];
   /** Pools/pairs the decoded swaps route through, and the two tokens each may receive. */
   readonly swapPools = new Set<AddressKey>();
   readonly poolTokens = new Map<AddressKey, Set<AddressKey>>();
@@ -311,6 +318,7 @@ export class PolicyEngine {
   private readonly simulator: SimulationProvider | null;
   private readonly now: () => number;
   private readonly threats: ThreatIntel;
+  readonly mandates: MandateStore;
   /** Keyed by the policy object, so a policy edited from the dashboard gets a fresh set. */
   private readonly trusted = new WeakMap<AgentPolicy, ReadonlySet<AddressKey>>();
 
@@ -320,6 +328,41 @@ export class PolicyEngine {
     this.store = options.spendStore ?? new InMemorySpendStore();
     this.simulator = options.simulator ?? null;
     this.now = options.now ?? Date.now;
+    this.mandates = options.mandates ?? new InMemoryMandateStore();
+  }
+
+  /**
+   * Mandates (when on): does an active mandate of the owner's cover everything this request does?
+   * In required mode, no match means REJECT. A match is returned so the caller can lift the soft
+   * limit and record its use once the request is allowed.
+   */
+  private checkMandate(agentId: string, policy: AgentPolicy, a: Analysis): MandateMatch | null {
+    if (policy.mandates.mode === 'off' || a.rejected || a.blocked) return null;
+    const outflows = a.outflows.filter((o) => o.label !== 'max gas fee');
+    let usd = 0n;
+    for (const o of outflows) {
+      if (o.asset === 'native') usd += valueInMicroUsd(o.amount, 18, policy.nativePrice);
+      else {
+        const t = policy.tokens.get(o.asset);
+        if (t) usd += valueInMicroUsd(o.amount, t.decimals, t.price);
+      }
+    }
+    // Revoking approvals only ever removes risk: no task needed.
+    if (outflows.length === 0 && a.effects.length > 0 && a.effects.every((e) => e.kind === 'approve' && e.amount === 0n)) return null;
+    const r = matchMandates(this.mandates.active(agentId, this.now()), a.effects, outflows, usd, policy);
+    if (r.ok) return r.match;
+    if (policy.mandates.mode === 'required') a.reject('mandate', `not part of any task the owner gave: ${r.reason}`);
+    return null;
+  }
+
+  /** Records a mandate's use for an allowed request; refuses if another request used it up meanwhile. */
+  private async settleMandate(result: PolicyResult, match: MandateMatch | null): Promise<PolicyResult> {
+    if (!match) return result;
+    const mandate = { id: match.state.mandate.id, task: match.state.mandate.task };
+    if (result.verdict !== 'ALLOW') return { ...result, mandate };
+    if (this.mandates.consume(match.state.mandate.id, match.spent, match.usd, this.now())) return { ...result, mandate };
+    const finding: Finding = { rule: 'mandate', verdict: 'REJECT', message: `the task "${mandate.task}" was used up by another request` };
+    return { ...result, verdict: 'REJECT', findings: [...result.findings, finding], mandate };
   }
 
   async evaluate(req: EngineRequest): Promise<PolicyResult> {
@@ -351,11 +394,15 @@ export class PolicyEngine {
 
     if (req.kind === 'typedData') {
       this.analyzeTypedData(req, policy, a);
+      if (a.effects.length === 0 && req.to) {
+        a.effects.push({ kind: 'call', to: addressKey(req.to), selector: `eip712:${req.data.primaryType}` });
+      }
+      const match = this.checkMandate(req.agentId, policy, a);
       // Signatures that move funds by themselves (EIP-3009, used by x402 payments) are spend.
-      if (a.rejected || a.blocked || a.outflows.length === 0) return this.finish(a, req.agentId, null);
+      if (a.rejected || a.blocked || a.outflows.length === 0) return this.settleMandate(await this.finish(a, req.agentId, null), match);
       const usd = this.valueOutflows(a, policy);
-      if (a.needsReview || usd === null) return this.finish(a, req.agentId, usd);
-      return this.applyLimits(a, req.agentId, policy, usd, null, null);
+      if (a.needsReview || usd === null) return this.settleMandate(await this.finish(a, req.agentId, usd), match);
+      return this.settleMandate(await this.applyLimits(a, req.agentId, policy, usd, null, null, match !== null), match);
     }
 
     this.checkEnvelope(req, a);
@@ -368,6 +415,8 @@ export class PolicyEngine {
     } else {
       this.analyzeTransaction(req, req.to, policy, a);
     }
+    if (a.rejected) return this.finish(a, req.agentId, null);
+    const match = this.checkMandate(req.agentId, policy, a);
     if (a.rejected) return this.finish(a, req.agentId, null);
 
     const staticUsd = this.valueOutflows(a, policy);
@@ -390,15 +439,24 @@ export class PolicyEngine {
         return this.finish(a, req.agentId, txUsd, undefined, sim);
       }
     }
-    if (a.needsReview || txUsd === null) return this.finish(a, req.agentId, txUsd, undefined, sim);
+    if (a.needsReview || txUsd === null) return this.settleMandate(await this.finish(a, req.agentId, txUsd, undefined, sim), match);
 
-    return this.applyLimits(a, req.agentId, policy, txUsd, req.hash ?? null, sim);
+    return this.settleMandate(await this.applyLimits(a, req.agentId, policy, txUsd, req.hash ?? null, sim, match !== null), match);
   }
 
   /** Rule 4: per-request soft limit and rolling 24h spend. */
-  private async applyLimits(a: Analysis, agentId: string, policy: AgentPolicy, txUsd: bigint, id: string | null, sim: SimulationAssessment | null): Promise<PolicyResult> {
+  private async applyLimits(
+    a: Analysis,
+    agentId: string,
+    policy: AgentPolicy,
+    txUsd: bigint,
+    id: string | null,
+    sim: SimulationAssessment | null,
+    /** The owner already said yes to this through a mandate: no soft-limit hold. */
+    preapproved = false,
+  ): Promise<PolicyResult> {
     const req = { agentId, hash: id };
-    if (txUsd > policy.softLimitUsd) {
+    if (txUsd > policy.softLimitUsd && !preapproved) {
       const gas = a.feeMicro > 0n ? ` (incl. up to ${money(a.feeMicro)} gas)` : '';
       a.review('softLimit', `transaction value ${money(txUsd)}${gas} exceeds soft limit ${money(policy.softLimitUsd)}`);
       return this.finish(a, req.agentId, txUsd, undefined, sim);
@@ -595,11 +653,16 @@ export class PolicyEngine {
       if (tx.value > 0n && target !== addressKey(tx.from) && !policy.allowedRecipients.has(target) && target !== policy.wrappedNative) {
         a.reject('recipient', `plain native transfer to ${show(target)}, which is not in allowedRecipients (its receive() hook could forward the funds anywhere)`);
       }
+      if (tx.value > 0n && target === policy.wrappedNative) a.effects.push({ kind: 'swap', buy: target });
+      else if (tx.value > 0n && target !== addressKey(tx.from)) a.effects.push({ kind: 'pay', asset: 'native', to: target, amount: tx.value });
       return;
     }
 
     const ctx: CallContext = { policy, from: addressKey(tx.from), nativeRemaining: tx.value };
+    const effectsBefore = a.effects.length;
     this.analyzeCall(ctx, target, data, 0, a);
+    // Whatever the decoder could not name in mandate terms is "a call to this function".
+    if (a.effects.length === effectsBefore) a.effects.push({ kind: 'call', to: target, selector: data.slice(0, 10) });
 
     if (a.routerHeld.size > 0) {
       a.reject(
@@ -669,13 +732,13 @@ export class PolicyEngine {
       case 'universalRouter':
         return this.universalRouter(ctx, to, call.args, depth, a);
       case 'seaport':
-        return this.seaport(ctx, call.name, call.args, depth, a);
+        return this.seaport(ctx, to, call.name, call.args, depth, a);
       case 'aave':
-        return this.aave(ctx, call.name, call.args, depth, a);
+        return this.aave(ctx, to, call.name, call.args, depth, a);
       case 'erc4626':
         return this.erc4626(ctx, to, call.name, call.args, depth, a);
       case 'creditDelegation':
-        return this.creditDelegation(ctx.policy, call.args[0], call.args[1], 'Aave approveDelegation', a);
+        return this.creditDelegation(ctx.policy, to, call.args[0], call.args[1], 'Aave approveDelegation', a);
     }
   }
 
@@ -699,26 +762,36 @@ export class PolicyEngine {
    * go to the agent or an allowed recipient. Borrowing puts the collateral at risk of liquidation,
    * so it always goes to the owner.
    */
-  private aave(ctx: CallContext, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
+  private aave(ctx: CallContext, pool: AddressKey, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
     if (depth > 0) return a.review('calldata', `Aave ${fn} inside a batch is not expected`);
     const asset = asAddress(args[0]);
     if (asset === null) return a.reject('calldata', `Aave ${fn}: malformed asset`);
     switch (fn) {
       case 'supply':
       case 'deposit':
-      case 'supplyWithPermit':
+      case 'supplyWithPermit': {
         if (this.beneficiary(ctx, args[2], `Aave ${fn}`, 'the deposit would belong to', a) === null) return;
+        const amount = asUint(args[1]);
+        if (amount !== null) a.effects.push({ kind: 'deposit', into: pool, asset, amount });
         return this.addOutflow(a, asset, args[1], `Aave ${fn}`);
+      }
       case 'withdraw': {
         const to = this.beneficiary(ctx, args[2], 'Aave withdraw', 'sends the withdrawal to', a);
-        if (to !== null && to !== ctx.from) this.addOutflow(a, asset, args[1], 'Aave withdraw');
+        a.effects.push({ kind: 'withdraw', from: pool });
+        if (to !== null && to !== ctx.from) {
+          this.notePay(a, asset, to, args[1]);
+          this.addOutflow(a, asset, args[1], 'Aave withdraw');
+        }
         return;
       }
       case 'repay':
-      case 'repayWithPermit':
+      case 'repayWithPermit': {
         if (this.beneficiary(ctx, args[3], `Aave ${fn}`, 'repays the debt of', a) === null) return;
         if (asUint(args[1]) === maxUint256) return a.review('calldata', `Aave ${fn}: repays the whole debt, an amount only known on-chain`);
+        const amount = asUint(args[1]);
+        if (amount !== null) a.effects.push({ kind: 'repay', into: pool, asset, amount });
         return this.addOutflow(a, asset, args[1], `Aave ${fn}`);
+      }
       case 'borrow': {
         const onBehalfOf = asAddress(args[4]);
         return a.review(
@@ -730,6 +803,7 @@ export class PolicyEngine {
       }
       case 'repayWithATokens':
       case 'setUserUseReserveAsCollateral':
+        a.effects.push({ kind: 'manage', at: pool });
         return; // the agent's own position only
       default:
         a.review('calldata', `unhandled Aave function ${fn}`);
@@ -744,6 +818,9 @@ export class PolicyEngine {
       case 'deposit':
       case 'mint': {
         if (this.beneficiary(ctx, args[1], `vault ${fn}`, 'the vault shares would go to', a) === null) return;
+        const amount = asUint(args[0]);
+        // mint names shares, not assets, so it can't be held to a deposit amount: "a call" instead.
+        if (fn === 'deposit' && amount !== null) a.effects.push({ kind: 'deposit', into: vault, asset, amount });
         // deposit names the assets paid in; mint names shares, valued at the shares' configured price.
         return fn === 'deposit' ? this.addOutflow(a, asset, args[0], 'vault deposit') : this.addOutflow(a, vault, args[0], 'vault mint');
       }
@@ -751,17 +828,22 @@ export class PolicyEngine {
       case 'redeem': {
         if (asAddress(args[2]) !== ctx.from) return a.reject('recipient', `vault ${fn}: spends the shares of ${String(args[2])}, not the agent's`);
         const to = this.beneficiary(ctx, args[1], `vault ${fn}`, 'sends the withdrawal to', a);
-        if (to !== null && to !== ctx.from) this.addOutflow(a, fn === 'withdraw' ? asset : vault, args[0], `vault ${fn}`);
+        a.effects.push({ kind: 'withdraw', from: vault });
+        if (to !== null && to !== ctx.from) {
+          this.notePay(a, fn === 'withdraw' ? asset : vault, to, args[0]);
+          this.addOutflow(a, fn === 'withdraw' ? asset : vault, args[0], `vault ${fn}`);
+        }
         return;
       }
     }
   }
 
   /** Credit delegation: whoever it names can borrow against the agent's collateral. */
-  private creditDelegation(policy: AgentPolicy, delegateeArg: unknown, amountArg: unknown, label: string, a: Analysis): void {
+  private creditDelegation(policy: AgentPolicy, debtToken: AddressKey, delegateeArg: unknown, amountArg: unknown, label: string, a: Analysis): void {
     const delegatee = asAddress(delegateeArg);
     const amount = asUint(amountArg);
     if (delegatee === null || amount === null) return a.reject('approval', `${label}: malformed delegatee or amount`);
+    a.effects.push({ kind: 'approve', token: debtToken, spender: delegatee, amount });
     if (amount === 0n) return; // revoking
     if (!policy.whitelistedSpenders.has(delegatee)) {
       return a.reject('approval', `${label}: lets ${show(delegatee)} borrow against the agent's collateral, and it is not whitelisted`);
@@ -773,9 +855,12 @@ export class PolicyEngine {
    * Seaport on-chain calls. validate() makes orders live without a signature, so each one gets the
    * same checks as a signed listing. cancel() and incrementCounter() only withdraw orders.
    */
-  private seaport(ctx: CallContext, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
+  private seaport(ctx: CallContext, seaport: AddressKey, fn: string, args: readonly unknown[], depth: number, a: Analysis): void {
     if (depth > 0) return a.review('calldata', `Seaport ${fn} inside a batch is not expected`);
-    if (fn === 'cancel' || fn === 'incrementCounter') return;
+    if (fn === 'cancel' || fn === 'incrementCounter') {
+      a.effects.push({ kind: 'manage', at: seaport });
+      return;
+    }
     const orders = Array.isArray(args[0]) ? args[0] : [];
     if (orders.length === 0) return a.reject('order', 'Seaport validate: no orders');
     orders.forEach((o, i) => {
@@ -789,15 +874,18 @@ export class PolicyEngine {
     if (depth > 0) return a.review('calldata', `WETH ${fn} inside a batch is not expected`);
     // deposit() wraps every wei attached, crediting msg.sender (the agent).
     if (fn === 'deposit') ctx.nativeRemaining = 0n;
+    if (ctx.policy.wrappedNative) a.effects.push({ kind: 'swap', buy: fn === 'deposit' ? ctx.policy.wrappedNative : 'native' });
   }
 
   private erc20(ctx: CallContext, token: AddressKey, fn: string, args: readonly unknown[], a: Analysis): void {
     switch (fn) {
       case 'transfer':
         this.checkRecipient(ctx, args[0], a);
+        this.notePay(a, token, args[0], args[1]);
         return this.addOutflow(a, token, args[1], 'ERC-20 transfer');
       case 'transferFrom':
         this.checkRecipient(ctx, args[1], a);
+        this.notePay(a, token, args[1], args[2]);
         return this.addOutflow(a, token, args[2], 'ERC-20 transferFrom');
       case 'approve':
       case 'increaseAllowance':
@@ -820,8 +908,9 @@ export class PolicyEngine {
         return this.checkApproval(ctx.policy, collection, args[0], 1n, 'ERC-721 approve', a);
       }
       case 'setApprovalForAll': {
-        if (args[1] === false) return; // revoking
         const operator = asAddress(args[0]);
+        if (operator) a.effects.push({ kind: 'approve', token: collection, spender: operator, amount: args[1] === false ? 0n : maxUint256 });
+        if (args[1] === false) return; // revoking
         if (!operator || !ctx.policy.whitelistedSpenders.has(operator)) {
           a.reject('approval', `ERC-721 setApprovalForAll: operator ${String(args[0])} is not whitelisted`);
         }
@@ -830,6 +919,7 @@ export class PolicyEngine {
       case 'transferFrom':
       case 'safeTransferFrom':
         this.checkRecipient(ctx, args[1], a);
+        this.notePay(a, collection, args[1], 1n);
         return this.addOutflow(a, collection, 1n, `ERC-721 ${fn}`);
       default:
         a.review('calldata', `unhandled ERC-721 function ${fn}`);
@@ -850,6 +940,7 @@ export class PolicyEngine {
         this.checkRecipient(ctx, args[1], a);
         const token = asAddress(args[3]);
         if (!token) return a.reject('calldata', 'malformed Permit2 transferFrom');
+        this.notePay(a, token, args[1], args[2]);
         return this.addOutflow(a, token, args[2], 'Permit2 transferFrom');
       }
       case 'lockdown':
@@ -978,6 +1069,7 @@ export class PolicyEngine {
   /** Shared by every swap decoder: output must be a listed asset; the route's pools may be paid. */
   private noteSwapRoute(ctx: CallContext, a: Analysis, fn: string, tokenOut: AddressKey, pools: { pool: AddressKey; tokens: AddressKey[] }[]): void {
     a.decodedSwap = true;
+    a.effects.push({ kind: 'swap', buy: tokenOut });
     // Swaps only into assets the owner listed. An unlisted token can't be priced or checked, and
     // buying one is how agents get talked into worthless coins.
     if (tokenOut !== ctx.policy.wrappedNative && !ctx.policy.tokens.has(tokenOut) && !ctx.policy.allowedContracts.has(tokenOut)) {
@@ -1055,7 +1147,10 @@ export class PolicyEngine {
       }
       if (r === MSG_SENDER || r === ctx.from) return 'agent';
       if (r === ADDRESS_THIS || r === router) return 'router';
-      if (policy.allowedRecipients.has(r)) return 'payee';
+      if (policy.allowedRecipients.has(r)) {
+        a.effects.push({ kind: 'payout', to: r });
+        return 'payee';
+      }
       a.reject('recipient', `${label}: recipient ${show(r)} is not the agent or an allowed recipient`);
       return null;
     };
@@ -1154,7 +1249,10 @@ export class PolicyEngine {
             continue;
           }
           swaps += 1;
-          if (tokenOut === 'native') a.decodedSwap = true;
+          if (tokenOut === 'native') {
+            a.decodedSwap = true;
+            a.effects.push({ kind: 'swap', buy: 'native' });
+          }
           else this.noteSwapRoute(ctx, a, l, tokenOut, []);
           for (const t of [tokenIn, tokenOut]) if (t !== 'native') tokens.add(t);
           if (s.exactIn) {
@@ -1678,13 +1776,16 @@ export class PolicyEngine {
       if (value === null) return a.reject('typedData', `EIP-3009 ${primaryType}: value is not a valid amount`);
       this.checkSignatureLifetime(policy, message.validBefore, `EIP-3009 ${primaryType}`, a);
       // A signed payment (x402 and similar): valued and counted against the same limits as a transfer.
-      if (to !== addressKey(req.from)) a.outflows.push({ asset: verifyingContract, amount: value, label: `EIP-3009 ${primaryType}` });
+      if (to !== addressKey(req.from)) {
+        a.outflows.push({ asset: verifyingContract, amount: value, label: `EIP-3009 ${primaryType}` });
+        a.effects.push({ kind: 'pay', asset: verifyingContract, to, amount: value });
+      }
       return;
     }
 
     if (primaryType === 'DelegationWithSig') {
       this.checkSignatureLifetime(policy, message.deadline, 'Aave DelegationWithSig', a);
-      return this.creditDelegation(policy, message.delegatee, message.value, 'Aave DelegationWithSig', a);
+      return this.creditDelegation(policy, verifyingContract, message.delegatee, message.value, 'Aave DelegationWithSig', a);
     }
 
     if (/permit/i.test(primaryType) || 'spender' in message) {
@@ -1801,10 +1902,12 @@ export class PolicyEngine {
         if (it.start !== 1n || it.end !== 1n) return a.reject('order', `${label}: an ERC-721 item must have an amount of 1`);
         givenUsd += valueInMicroUsd(1n, 0, tp.price);
         a.outflows.push({ asset: it.token, amount: 1n, label: `${label}: NFT #${it.id}` });
+        a.effects.push({ kind: 'list', collection: it.token });
       } else if (it.type === 1n) {
         if (tp?.standard !== 'erc20') return a.reject('order', `${label}: offers ${show(it.token)}, a token with no configured price`);
         givenUsd += valueInMicroUsd(most, tp.decimals, tp.price);
         a.outflows.push({ asset: it.token, amount: most, label: `${label}: ${tp.symbol}` });
+        a.effects.push({ kind: 'list', collection: it.token });
       } else {
         return a.review('order', `${label}: offers ERC-1155 items, which this policy cannot value`);
       }
@@ -1868,6 +1971,7 @@ export class PolicyEngine {
     if (amount === null || spender === null || token === null) {
       return a.reject(rule, `${label}: malformed token, spender or amount`);
     }
+    a.effects.push({ kind: 'approve', token, spender, amount });
     if (amount === 0n) return; // approving zero is a revocation
 
     if (!policy.whitelistedSpenders.has(spender)) {
@@ -1929,6 +2033,13 @@ export class PolicyEngine {
         : `${fn}: output recipient ${show(recipient)} is not the agent or an allowed recipient`,
     );
     return recipient;
+  }
+
+  /** A payment to someone, in mandate terms (the recipient rules are checked separately). */
+  private notePay(a: Analysis, asset: AddressKey, toArg: unknown, amountArg: unknown): void {
+    const to = asAddress(toArg);
+    const amount = asUint(amountArg);
+    if (to !== null && amount !== null && amount > 0n) a.effects.push({ kind: 'pay', asset, to, amount });
   }
 
   private addOutflow(a: Analysis, asset: AddressKey, amountArg: unknown, label: string): void {

@@ -385,6 +385,14 @@ Vault shares are also ERC-20 tokens: their transfers and approvals get the usual
 simulation on, deposited funds move to the aToken or the vault, so list those in
 `allowedContracts`, and price aTokens and vault shares in `tokens`.
 
+## Tasks (mandates)
+
+`mandates: { mode, issuers, maxLifetimeSec }` in a policy. With `mode: "required"`, a transaction
+that fits no active task the owner gave is refused (rule `mandate`); with `"optional"`, a matching
+task skips the soft-limit hold. Admin routes: `GET`/`POST /admin/api/agents/:id/mandates`,
+`POST /admin/api/agents/:id/mandates/:mid/revoke`. RPC: `holdfast_mandates`,
+`holdfast_submitMandate [{ mandate, signature }]`. Full description in [mandates.md](mandates.md).
+
 ## Remote signers
 
 | `signer.type` | Key lives in | Settings |

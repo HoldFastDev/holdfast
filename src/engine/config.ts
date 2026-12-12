@@ -73,6 +73,8 @@ export interface AgentPolicy {
   aavePools: ReadonlySet<AddressKey>;
   /** ERC-4626 vaults whose deposit / mint / withdraw / redeem calls are decoded → their asset. */
   erc4626Vaults: ReadonlyMap<AddressKey, AddressKey>;
+  /** Mandates: what the owner asked the agent to do right now (see engine/mandates.ts). */
+  mandates: MandatePolicy;
   /**
    * Check each swap's on-chain floor (amountOutMinimum / amountInMaximum) against configured prices
    * and maxSlippageBps, so a hostile agent can't sign a sandwichable swap.
@@ -139,6 +141,30 @@ function readFixed(value: unknown, decimals: number, path: string, { positive = 
   }
   if (positive && n === 0n) fail(path, 'must be greater than 0');
   return n;
+}
+
+export interface MandatePolicy {
+  /**
+   * off: mandates are ignored. optional: a transaction that fits a mandate skips the soft-limit
+   * hold (the owner already said yes). required: every transaction and signature must also fit an
+   * active mandate, or it is refused.
+   */
+  mode: 'off' | 'optional' | 'required';
+  /** Addresses whose signed mandates the agent may hand in (EIP-191 personal_sign). */
+  issuers: ReadonlySet<AddressKey>;
+  /** The longest a mandate may last. */
+  maxLifetimeSec: number;
+}
+
+function readMandatePolicy(value: unknown, path: string): MandatePolicy {
+  if (value === undefined) return { mode: 'off', issuers: new Set(), maxLifetimeSec: 86_400 };
+  if (!isObject(value)) fail(path, 'must be an object: { "mode": "off" | "optional" | "required", "issuers": [...], "maxLifetimeSec": 86400 }');
+  for (const k of Object.keys(value)) if (!['mode', 'issuers', 'maxLifetimeSec'].includes(k)) fail(`${path}.${k}`, 'is not a mandates setting');
+  const mode = value.mode ?? 'optional';
+  if (mode !== 'off' && mode !== 'optional' && mode !== 'required') fail(`${path}.mode`, 'must be "off", "optional" or "required"');
+  const life = value.maxLifetimeSec ?? 86_400;
+  if (typeof life !== 'number' || !Number.isInteger(life) || life < 60 || life > 2_592_000) fail(`${path}.maxLifetimeSec`, 'must be an integer between 60 and 2592000');
+  return { mode, issuers: readAddressSet(value.issuers, `${path}.issuers`, false), maxLifetimeSec: life };
 }
 
 function readVaults(value: unknown, path: string): Map<AddressKey, AddressKey> {
@@ -329,6 +355,7 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     orderFeeRecipients: readAddressSet(raw.orderFeeRecipients, `${p}.orderFeeRecipients`, false),
     aavePools: readAddressSet(raw.aavePools, `${p}.aavePools`, false),
     erc4626Vaults: readVaults(raw.erc4626Vaults, `${p}.erc4626Vaults`),
+    mandates: readMandatePolicy(raw.mandates, `${p}.mandates`),
     enforceMinOutput: raw.enforceMinOutput === true,
     nativeSymbol,
     uniswapV3Factory: addressKey(

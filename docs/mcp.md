@@ -16,7 +16,7 @@ The server reads two environment variables:
 | Variable | |
 | --- | --- |
 | `HOLDFAST_URL` | The agent's endpoint, e.g. `http://localhost:8787/v1/rpc/treasury-bot`. Required. |
-| `HOLDFAST_TOKEN` | The agent's bearer token, if its policy sets `authTokenSha256`. |
+| `HOLDFAST_TOKEN` | The agent's bearer token, if its policy sets `authTokenSha256`. It is sent only to `HOLDFAST_URL`, as the `Authorization` header, and never shown to the model. |
 
 Use the full path to `stdio.js` in the examples below. On Windows that looks like
 `C:\\Users\\you\\holdfast\\dist\\mcp\\stdio.js` inside JSON (backslashes doubled).
@@ -71,9 +71,12 @@ Restart the client after editing the file.
 | `send_native` | Send ETH (`"0.05"`) | Yes |
 | `send_transaction` | A contract call with encoded calldata | Yes |
 | `sign_typed_data` | Sign an EIP-712 message (orders, permits) | Yes |
+| `list_tasks` | The tasks the owner has given the agent, and what is left of each ([tasks](mandates.md)) | No |
+| `submit_signed_task` | Hand in a task the owner signed | Adds the task, if the signature is the owner's |
 | `check_approval` | Status of a request waiting for the owner | No |
 
-Write tools are marked destructive, so clients that ask before running such tools will ask.
+Every tool sets all four MCP behaviour hints. Write tools are marked destructive, so clients that
+ask before running such tools will ask.
 Amounts are parsed exactly from decimal strings; there is no floating point anywhere between the
 model and the signature.
 

@@ -58,6 +58,7 @@ flowchart LR
 | Buying a token the owner never listed (the memecoin rug) | Refused: swap output must be a listed token |
 | Signing a raw hash, or broadcasting a transaction it signed itself | Refused: it has no key, and raw signing is never served |
 | Using a wallet someone has hijacked with an EIP-7702 delegation | Blocked before anything is signed, naming the contract it is delegated to |
+| Something the policy allows but nobody asked for | Refused, when tasks are required: every transaction must fit a task the owner gave |
 | Anything at all, once the owner hits Reject | Every request refused until the owner unfreezes it |
 
 Every decision is recorded with its reasons and shown live on the owner dashboard.
@@ -154,6 +155,10 @@ To see it stop real attacks in five minutes on a local mainnet fork, follow [DEM
   apply to the next request. Off unless an admin token is configured; a read-only token lets
   someone watch without being able to act.
 
+- **Tasks:** give the agent a task ("pay invoice 42, up to 50 USDC, within two hours") from the
+  admin API or by signing it with your wallet. With tasks required, anything outside them is
+  refused. See [docs/mandates.md](docs/mandates.md).
+
 ## Chains
 
 Ethereum, Base, Arbitrum and OP Mainnet have presets: `"chain": "base"` fills in the chain's
@@ -165,6 +170,7 @@ addresses. Any other EVM chain works with addresses configured by hand.
 | | |
 | --- | --- |
 | [docs/reference.md](docs/reference.md) | Every rule, setting, endpoint and error |
+| [docs/mandates.md](docs/mandates.md) | Tasks: limiting the agent to what the owner asked for |
 | [docs/mcp.md](docs/mcp.md) | Connecting Claude Code, Cursor, Claude Desktop and other MCP clients |
 | [DEPLOY.md](DEPLOY.md) | Docker, HTTPS, health checks, production checklist |
 | [AUDIT.md](AUDIT.md) | Security review: threat model, findings, fixes, residual risks |

@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ApprovalQueue } from '../src/engine/approvalQueue.js';
+import { privateKeyToAccount } from 'viem/accounts';
+import { mandateText } from '../src/engine/mandates.js';
 import { createMcpServer, describeOutcome, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.js';
 import { client, mockUsdc } from './helpers/client.js';
 import { ATTACKER, buildStack, TREASURY, USDC, usdc } from './helpers/stack.js';
@@ -11,8 +13,8 @@ const queues: ApprovalQueue[] = [];
 afterEach(() => {
   for (const q of queues.splice(0)) q.dispose();
 });
-function setup() {
-  const s = buildStack();
+function setup(opts: Parameters<typeof buildStack>[0] = {}) {
+  const s = buildStack(opts);
   queues.push(s.queue);
   mockUsdc(s, usdc(250));
   const server = createMcpServer(client(s));
@@ -48,10 +50,13 @@ describe('MCP protocol', () => {
   it('lists the wallet tools with schemas and honest annotations', async () => {
     const { rpc } = setup();
     const { tools } = (await rpc('tools/list'))?.result as { tools: { name: string; inputSchema: { type: string }; annotations: Record<string, boolean> }[] };
-    expect(tools.map((t) => t.name)).toEqual(['wallet_address', 'get_balance', 'transfer_token', 'send_native', 'send_transaction', 'sign_typed_data', 'check_approval']);
-    for (const t of tools) expect(t.inputSchema.type).toBe('object');
+    expect(tools.map((t) => t.name)).toEqual(['wallet_address', 'get_balance', 'transfer_token', 'send_native', 'send_transaction', 'sign_typed_data', 'list_tasks', 'submit_signed_task', 'check_approval']);
+    for (const t of tools) {
+      expect(t.inputSchema.type).toBe('object');
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) expect(typeof t.annotations[hint]).toBe('boolean');
+    }
     const byName = Object.fromEntries(tools.map((t) => [t.name, t.annotations]));
-    for (const read of ['wallet_address', 'get_balance', 'check_approval']) expect(byName[read]?.readOnlyHint).toBe(true);
+    for (const read of ['wallet_address', 'get_balance', 'list_tasks', 'check_approval']) expect(byName[read]?.readOnlyHint).toBe(true);
     for (const write of ['transfer_token', 'send_native', 'send_transaction', 'sign_typed_data']) expect(byName[write]?.destructiveHint).toBe(true);
   });
 
@@ -149,6 +154,41 @@ describe('MCP wallet tools', () => {
   });
 });
 
+describe('MCP tasks', () => {
+  const ISSUER = privateKeyToAccount('0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba');
+  const required = () => setup({ policy: { mandates: { mode: 'required', issuers: [ISSUER.address] } } });
+
+  it('tells the model it has no task, then lists the one the owner gave', async () => {
+    const { s, tool } = required();
+    expect((await tool('list_tasks')).content[0]?.text).toMatch(/no active tasks, so every transaction will be refused/);
+    const blocked = await tool('transfer_token', { token: USDC, to: TREASURY, amount: '10' });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.content[0]?.text).toMatch(/only does what the owner has asked for\. Call list_tasks/);
+
+    const made = await s.adminJson('POST', '/admin/api/agents/agent-a/mandates', { body: JSON.stringify({ task: 'Refund order 1881', allow: [{ pay: { to: TREASURY, token: 'USDC', max: '25' } }], expiresIn: '1h' }) });
+    expect(made.body).toMatchObject({ status: 'active' });
+    const listed = await tool('list_tasks');
+    expect(listed.content[0]?.text).toMatch(/^Mode: required\. Active tasks:\n- "Refund order 1881" \(id m-[0-9a-f-]+\): 1 of 1 use\(s\) left, 25 USDC left to pay; expires /);
+    expect((await tool('transfer_token', { token: USDC, to: TREASURY, amount: '25' })).content[0]?.text).toMatch(/^Sent\./);
+  });
+
+  it('hands in a task the owner signed, and refuses one it was not', async () => {
+    const { tool } = required();
+    const mandate = { id: 'refund-1881', agentId: 'agent-a', task: 'Refund order 1881', allow: [{ pay: { to: TREASURY, token: 'USDC', max: '25' } }], expiresAt: Math.floor(Date.now() / 1000) + 3600 };
+    const signature = await ISSUER.signMessage({ message: mandateText(mandate) });
+    const forged = await tool('submit_signed_task', { mandate: { ...mandate, allow: [{ pay: { to: ATTACKER, token: 'USDC', max: '25' } }] }, signature });
+    expect(forged.isError).toBe(true);
+    expect(forged.content[0]?.text).toMatch(/not in mandates.issuers/);
+    const ok = await tool('submit_signed_task', { mandate, signature });
+    expect(ok.content[0]?.text).toMatch(/^Accepted: "Refund order 1881" \(id refund-1881\)/);
+  });
+
+  it('says when tasks are not used', async () => {
+    const { tool } = setup();
+    expect((await tool('list_tasks')).content[0]?.text).toMatch(/not used for this wallet/);
+  });
+});
+
 describe('holdfast-mcp over stdio', () => {
   it('speaks newline-delimited JSON-RPC on stdout and logs only to stderr', async () => {
     const entry = fileURLToPath(new URL('../src/mcp/stdio.ts', import.meta.url));
@@ -175,7 +215,7 @@ describe('holdfast-mcp over stdio', () => {
     const byId = new Map(lines.map((l) => [l.id, l]));
     expect(byId.get(1)?.result).toMatchObject({ serverInfo: { name: 'holdfast' } });
     expect(byId.get(null)?.error?.code).toBe(-32700);
-    expect((byId.get(2)?.result as { tools: unknown[] }).tools).toHaveLength(7);
+    expect((byId.get(2)?.result as { tools: unknown[] }).tools).toHaveLength(9);
     expect(byId.get(3)?.result).toMatchObject({ isError: true });
     expect(JSON.stringify(byId.get(3))).toMatch(/unreachable/);
     expect(stderr).toMatch(/\[holdfast-mcp\] v[\d.]+ ready/);

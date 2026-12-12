@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApprovalQueueFullError, type HoldInput } from './engine/approvalQueue.js';
+import type { MandateService } from './engine/mandateService.js';
 import type { ApprovalService } from './engine/approvalService.js';
 import type { CircuitBreaker, FreezeRecord } from './engine/circuitBreaker.js';
 import { decodeRawTransaction, describeTransaction, type DecodedTransaction } from './interceptors/sendRawTransaction.js';
@@ -81,6 +82,10 @@ export interface RpcHandlerDeps {
   signIn?: (agentId: string) => SignInPolicy | null;
   /** Audit trail (dashboard activity feed). */
   audit?: AuditSink;
+  /** Mandates: lets the agent read its tasks and hand in owner-signed ones (holdfast_* methods). */
+  mandates?: MandateService;
+  /** The agent's mandate mode, for holdfast_mandates. */
+  mandateMode?: (agentId: string) => 'off' | 'optional' | 'required' | null;
 }
 
 const usd = (n: number): string => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -125,7 +130,7 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       type: 'decision',
       verdict: extra.verdict ?? result.verdict,
       method: intercepted.method,
-      title: auditTitle(intercepted, result),
+      title: result.mandate ? `${auditTitle(intercepted, result)} · task: ${result.mandate.task}` : auditTitle(intercepted, result),
       reason: extra.reason ?? (blocking.length > 0 ? blocking.map((f) => f.message).join('; ') : null),
       txUsd: result.txUsd,
       txHash: extra.txHash ?? null,
@@ -228,6 +233,7 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       dailyTotalUsd: result.dailyTotalUsd,
       simulationSummary: result.simulationSummary.map((e) => ({ ...e })),
       simulation: result.simulation ? { ...result.simulation } : null,
+      ...(result.mandate ? { mandate: { ...result.mandate } } : {}),
     };
 
     switch (result.verdict) {
@@ -348,6 +354,29 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
     return { jsonrpc: '2.0', id: request.id, result: signature };
   }
 
+  /**
+   * holdfast_mandates: the agent's active tasks, so it knows what it may do right now.
+   * holdfast_submitMandate [{ mandate, signature }]: a task the owner signed, handed in by the agent.
+   */
+  async function mandateMethod(request: JsonRpcRequest, agentId: string): Promise<JsonRpcResponse> {
+    if (!deps.mandates) throw new RpcError('mandates are not available on this proxy', { method: request.method });
+    if (request.method === 'holdfast_mandates') {
+      return { jsonrpc: '2.0', id: request.id, result: { mode: deps.mandateMode?.(agentId) ?? 'off', mandates: deps.mandates.list(agentId, true) ?? [] } };
+    }
+    if (deps.rateLimiter && !deps.rateLimiter.take(agentId)) throw new RpcError('Rate limit exceeded for signing/broadcast calls', { agentId });
+    const arg = Array.isArray(request.params) ? request.params[0] : undefined;
+    if (typeof arg !== 'object' || arg === null || !('mandate' in arg) || !('signature' in arg)) {
+      throw new RpcError('holdfast_submitMandate expects [{ mandate, signature }]', { method: request.method });
+    }
+    const { mandate, signature } = arg as { mandate: unknown; signature: unknown };
+    const outcome = await deps.mandates.submitSigned(agentId, mandate, signature);
+    if (!outcome.ok) {
+      auditRefused(agentId, request.method, `signed mandate refused: ${outcome.error}`);
+      throw new RpcError(`mandate refused: ${outcome.error}`, { method: request.method });
+    }
+    return { jsonrpc: '2.0', id: request.id, result: outcome.mandate };
+  }
+
   async function handleCall(raw: unknown, agentId: string, frozen: FreezeRecord | null): Promise<JsonRpcResponse> {
     const parsed = parseRequest(raw);
     if (!parsed.ok) return parsed.response;
@@ -367,6 +396,9 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
     try {
       if (READ_ONLY_METHODS.has(request.method)) {
         return await deps.forward(request);
+      }
+      if (request.method === 'holdfast_mandates' || request.method === 'holdfast_submitMandate') {
+        return await mandateMethod(request, agentId);
       }
       if ((INTERCEPTED_METHODS.has(request.method) || request.method === 'personal_sign') && deps.rateLimiter && !deps.rateLimiter.take(agentId)) {
         log.warn('rate_limit.exceeded', { agentId, method: request.method });

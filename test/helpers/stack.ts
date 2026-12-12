@@ -19,6 +19,8 @@ import type { ThreatIntel } from '../../src/engine/threats.js';
 import { AuditLog } from '../../src/store/auditLog.js';
 import { openDatabase, type Database } from '../../src/store/sqlite.js';
 import { ApprovalHistory, SqliteCircuitBreaker, SqliteSpendStore } from '../../src/store/stores.js';
+import { SqliteMandateStore } from '../../src/store/mandateStore.js';
+import { MandateService } from '../../src/engine/mandateService.js';
 
 /** Anvil test account #1. Public test key: never fund it. */
 export const KEY: Hex = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
@@ -113,7 +115,9 @@ export function buildStack(
   const history = new ApprovalHistory(db);
   const spendStore = new SqliteSpendStore(db);
   const breaker = new SqliteCircuitBreaker(db);
-  const engine = new PolicyEngine({ config, spendStore, ...(opts.threats ? { threats: opts.threats } : {}) });
+  const mandateStore = new SqliteMandateStore(db);
+  const engine = new PolicyEngine({ config, spendStore, mandates: mandateStore, ...(opts.now ? { now: opts.now } : {}), ...(opts.threats ? { threats: opts.threats } : {}) });
+  const mandates = new MandateService({ store: mandateStore, policyFor: (id) => config.get(id), audit, ...(opts.now ? { now: opts.now } : {}) });
   const queue = new ApprovalQueue();
   history.attach(queue);
   const signers = new Map([['agent-a', opts.signer ?? signerFromPrivateKey(KEY)]]);
@@ -140,11 +144,14 @@ export function buildStack(
       return p ? { domains: p.signInDomains, chainId: p.chainId, address: p.agentAddress, maxLifetimeSec: p.maxSignatureLifetimeSec } : null;
     },
     audit,
+    mandates,
+    mandateMode: (id) => config.get(id)?.mandates.mode ?? null,
   });
   const admin = createAdminHandler({
     tokenSha256: opts.tokenSha256 === undefined ? sha256Hex(ADMIN_TOKEN) : opts.tokenSha256,
     viewerTokenSha256: sha256Hex(VIEWER_TOKEN),
     policies: opts.policyPath ? createPolicyEditor({ path: opts.policyPath, live: config, audit }) : null,
+    mandates,
     agents: () =>
       [...config].map(([agentId, p]) => ({
         agentId,
@@ -190,7 +197,7 @@ export function buildStack(
     return { status: res.status, headers: res.headers, body: JSON.parse(String(res.body)) as Record<string, unknown> };
   };
 
-  return { policyDocument, config, db, chain, audit, history, spendStore, breaker, engine, queue, approvals, rpc, admin, send, call, request, adminJson };
+  return { policyDocument, config, db, chain, audit, history, spendStore, breaker, engine, queue, approvals, rpc, admin, send, call, request, adminJson, mandates, mandateStore };
 }
 
 export function sha256Hex(s: string): string {

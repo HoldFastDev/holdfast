@@ -30,10 +30,25 @@ describe('database', () => {
     openDatabase(path).close();
     const db = openDatabase(path);
     const versions = db.prepare('SELECT version FROM schema_version').all() as { version: number }[];
-    expect(versions.map((v) => v.version)).toEqual([SCHEMA_VERSION]);
+    expect(versions.map((v) => v.version)).toEqual(Array.from({ length: SCHEMA_VERSION }, (_, i) => i + 1));
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
-    for (const t of ['approvals', 'events', 'freezes', 'spend']) expect(tables).toContain(t);
+    for (const t of ['approvals', 'events', 'freezes', 'mandates', 'spend']) expect(tables).toContain(t);
     db.close();
+  });
+
+  it('upgrades a database from an earlier version and keeps its data', () => {
+    const path = freshFile();
+    const db = openDatabase(path);
+    db.exec('DROP TABLE mandates');
+    db.exec('DELETE FROM schema_version WHERE version > 1');
+    new AuditLog(db).record({ agentId: AGENT, type: 'policy', title: 'written by 0.13' });
+    db.close();
+    const upgraded = openDatabase(path);
+    const versions = (upgraded.prepare('SELECT version FROM schema_version').all() as { version: number }[]).map((v) => v.version);
+    expect(versions).toEqual(Array.from({ length: SCHEMA_VERSION }, (_, i) => i + 1));
+    expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE name = 'mandates'").get() !== undefined).toBe(true);
+    expect(new AuditLog(upgraded).query({ agentId: AGENT }).some((e) => e.title === 'written by 0.13')).toBe(true);
+    upgraded.close();
   });
 });
 

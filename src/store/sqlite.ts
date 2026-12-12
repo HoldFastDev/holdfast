@@ -70,6 +70,21 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX approvals_by_status ON approvals (status, created_at);
   `,
+  // 2: mandates (the owner's current tasks for each agent)
+  `
+  CREATE TABLE mandates (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    mandate TEXT NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    usd_micro INTEGER NOT NULL DEFAULT 0,
+    spent TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX mandates_by_agent ON mandates (agent_id, expires_at);
+  `,
 ];
 
 /** Opens (creating if needed) the database and applies pending migrations. `:memory:` for tests. */

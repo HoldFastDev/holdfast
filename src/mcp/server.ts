@@ -18,7 +18,8 @@ interface Tool {
   title: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
+  /** All four hints, always set: some directories reject tools with any of them missing. */
+  annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
   run(args: Record<string, unknown>): Promise<ToolResult>;
 }
 
@@ -70,12 +71,19 @@ export function describeOutcome(outcome: SendOutcome | SignOutcome): ToolResult 
         { ...outcome },
       );
     }
-    case 'blocked':
+    case 'blocked': {
+      const noTask = outcome.findings.some((f) => f.rule === 'mandate');
       return text(
-        `Blocked by Holdfast (${outcome.verdict === 'BLOCK_CRITICAL' ? 'critical' : 'policy'}): ${outcome.reason}. Nothing was signed or sent. Do not try to work around this; tell the user.`,
+        [
+          `Blocked by Holdfast (${outcome.verdict === 'BLOCK_CRITICAL' ? 'critical' : 'policy'}): ${outcome.reason}. Nothing was signed or sent.`,
+          noTask
+            ? 'This wallet only does what the owner has asked for. Call list_tasks to see the tasks you have; if none covers this, ask the user to give you one. Do not reshape the transaction to get around it.'
+            : 'Do not try to work around this; tell the user.',
+        ].join(' '),
         { ...outcome },
         true,
       );
+    }
     case 'failed':
       return text(`Not sent: ${outcome.reason}`, { ...outcome }, true);
   }
@@ -88,7 +96,7 @@ export function createTools(client: HoldfastClient): Tool[] {
       title: 'Wallet address',
       description: "The agent's wallet address. The private key is held by Holdfast, not by the agent.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       run: async () => {
         const a = await client.address();
         return text(a, { address: a });
@@ -103,7 +111,7 @@ export function createTools(client: HoldfastClient): Tool[] {
         properties: { token: { type: 'string', description: 'ERC-20 contract address. Omit for the native coin (ETH).' } },
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       run: async (args) => {
         if (args.token === undefined || args.token === null || args.token === '') {
           const wei = await client.nativeBalance();
@@ -128,7 +136,7 @@ export function createTools(client: HoldfastClient): Tool[] {
         required: ['token', 'to', 'amount'],
         additionalProperties: false,
       },
-      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: async (args) => describeOutcome(await client.transferToken(address(args.token, 'token'), address(args.to, 'to'), amount(args.amount, 'amount'))),
     },
     {
@@ -141,7 +149,7 @@ export function createTools(client: HoldfastClient): Tool[] {
         required: ['to', 'amount'],
         additionalProperties: false,
       },
-      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: async (args) => describeOutcome(await client.sendTransaction({ to: address(args.to, 'to'), value: parseAmount(amount(args.amount, 'amount'), 18) })),
     },
     {
@@ -162,7 +170,7 @@ export function createTools(client: HoldfastClient): Tool[] {
         required: ['to', 'data'],
         additionalProperties: false,
       },
-      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: async (args) => {
         const data = optionalHex(args.data, 'data');
         const value = args.value === undefined || args.value === '' ? 0n : parseAmount(amount(args.value, 'value'), 18);
@@ -183,10 +191,58 @@ export function createTools(client: HoldfastClient): Tool[] {
         required: ['typedData'],
         additionalProperties: false,
       },
-      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       run: async (args) => {
         if (typeof args.typedData !== 'object' || args.typedData === null) throw new HoldfastError('typedData must be an object');
         return describeOutcome(await client.signTypedData(args.typedData));
+      },
+    },
+    {
+      name: 'list_tasks',
+      title: 'List my tasks',
+      description:
+        'The tasks the owner has given you that are still active: what each one allows, what is left, and when it expires. When the mode is "required", every transaction must fit one of these tasks or it is refused.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      run: async () => {
+        const t = await client.tasks();
+        if (t.mode === 'off') return text('Tasks are not used for this wallet; only the owner\'s policy applies.', { ...t });
+        if (t.tasks.length === 0) {
+          return text(
+            t.mode === 'required'
+              ? 'You have no active tasks, so every transaction will be refused. Ask the user to give you a task for what they want done.'
+              : 'You have no active tasks. Transactions within the policy still work; larger ones wait for the owner.',
+            { ...t },
+          );
+        }
+        const lines = t.tasks.map((x) => {
+          const left = (x.remaining ?? []).filter(Boolean).join(', ');
+          return `- "${x.task}" (id ${x.id}): ${x.uses - x.used} of ${x.uses} use(s) left${left ? `, ${left}` : ''}${x.maxUsd !== null ? `, budget $${(x.maxUsd - x.spentUsd).toFixed(2)} left` : ''}; expires ${x.expiresAt}.`;
+        });
+        return text([`Mode: ${t.mode}. Active tasks:`, ...lines].join('\n'), { ...t });
+      },
+    },
+    {
+      name: 'submit_signed_task',
+      title: 'Hand in a signed task',
+      description:
+        'Hands in a task the owner signed with their wallet (for example one they pasted to you). Holdfast checks the signature against the owner\'s addresses; you cannot write or change a task yourself.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mandate: { type: 'object', description: 'The task exactly as the owner signed it (id, agentId, task, allow, expiresAt, …)' },
+          signature: { type: 'string', description: 'The owner\'s 0x signature over the task text' },
+        },
+        required: ['mandate', 'signature'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      run: async (args) => {
+        if (typeof args.mandate !== 'object' || args.mandate === null || Array.isArray(args.mandate)) throw new HoldfastError('mandate must be an object');
+        const signature = optionalHex(args.signature, 'signature');
+        if (!signature) throw new HoldfastError('signature is required');
+        const t = await client.submitSignedTask(args.mandate as Record<string, unknown>, signature);
+        return text(`Accepted: "${t.task}" (id ${t.id}), expires ${t.expiresAt}.`, { ...t });
       },
     },
     {
@@ -199,7 +255,7 @@ export function createTools(client: HoldfastClient): Tool[] {
         required: ['approvalId'],
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       run: async (args) => {
         const s = await client.approvalStatus(String(args.approvalId ?? ''));
         const message: Record<string, string> = {

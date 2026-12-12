@@ -14,6 +14,7 @@ import type { PolicyEditor } from './policyEditor.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ApprovalService } from '../engine/approvalService.js';
+import type { MandateService } from '../engine/mandateService.js';
 import type { PendingApproval } from '../engine/approvalQueue.js';
 import type { CircuitBreaker } from '../engine/circuitBreaker.js';
 import type { AuditFilter, AuditLog } from '../store/auditLog.js';
@@ -59,6 +60,8 @@ export interface AdminDeps {
   viewerTokenSha256?: string | null;
   /** Policy file editing; omit to make the rules read-only. */
   policies?: PolicyEditor | null;
+  /** Mandates (the owner's current tasks per agent); omit to hide the mandate routes. */
+  mandates?: MandateService | null;
   agents(): AgentSummary[];
   /** USD spent in the current rolling 24h window. */
   spentTodayUsd(agentId: string): Promise<number>;
@@ -375,6 +378,11 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
           if (!deps.policies) return json(404, { error: 'policy editing is not available' });
           return json(200, deps.policies.read());
         }
+        const listMandates = /^\/agents\/([^/]+)\/mandates$/.exec(route);
+        if (listMandates && deps.mandates) {
+          const list = deps.mandates.list(decodeURIComponent(listMandates[1]!));
+          return list ? json(200, { mandates: list }) : json(404, { error: 'unknown agent' });
+        }
       }
       if (method === 'POST') {
         const approval = /^\/approvals\/([^/]+)\/(approve|reject)$/.exec(route);
@@ -382,6 +390,23 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
         const agent = /^\/agents\/([^/]+)\/(freeze|unfreeze)$/.exec(route);
         if (agent) return agentAction(agent[1]!, agent[2] as 'freeze' | 'unfreeze', req.body);
         if (route === '/policies') return savePolicies(req.body);
+        const createMandate = /^\/agents\/([^/]+)\/mandates$/.exec(route);
+        if (createMandate && deps.mandates) {
+          let body: unknown;
+          try {
+            body = JSON.parse(req.body);
+          } catch {
+            return json(400, { error: 'body must be a mandate as JSON' });
+          }
+          const result = deps.mandates.create(decodeURIComponent(createMandate[1]!), body, 'dashboard owner');
+          return result.ok ? json(201, result.mandate) : json(result.status, { error: result.error });
+        }
+        const revokeMandate = /^\/agents\/([^/]+)\/mandates\/([^/]+)\/revoke$/.exec(route);
+        if (revokeMandate && deps.mandates) {
+          const done = deps.mandates.revoke(decodeURIComponent(revokeMandate[1]!), decodeURIComponent(revokeMandate[2]!), 'dashboard owner');
+          if (done === null) return json(404, { error: 'unknown agent' });
+          return done ? json(200, { revoked: true }) : json(404, { error: 'no such active mandate' });
+        }
       }
       return json(404, { error: 'not found' });
     },

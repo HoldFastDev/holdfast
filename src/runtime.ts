@@ -23,6 +23,8 @@ import { ManagedSigning } from './signer/managed.js';
 import { AuditLog } from './store/auditLog.js';
 import { openDatabase, type Database } from './store/sqlite.js';
 import { ApprovalHistory, SqliteCircuitBreaker, SqliteSpendStore } from './store/stores.js';
+import { SqliteMandateStore } from './store/mandateStore.js';
+import { MandateService } from './engine/mandateService.js';
 import { forwardToUpstream } from './upstream.js';
 import { VERSION } from './version.js';
 
@@ -70,7 +72,14 @@ export function buildRuntime(): Runtime {
   // A configured denylist that can't be read stops startup (fail closed).
   const threats = config.denylistPath ? loadDenylist(config.denylistPath, basename(config.denylistPath)) : undefined;
   if (threats) log.info('threats.loaded', { source: threats.source, addresses: threats.denylist.size });
-  const engine = new PolicyEngine({ config: policies, spendStore, simulator, ...(threats ? { threats } : {}) });
+  const mandateStore = new SqliteMandateStore(db);
+  const engine = new PolicyEngine({ config: policies, spendStore, simulator, mandates: mandateStore, ...(threats ? { threats } : {}) });
+  const mandates = new MandateService({
+    store: mandateStore,
+    policyFor: (agentId) => policies.get(agentId),
+    audit,
+    onChange: (event, agentId, m, by) => log.info(`mandate.${event}`, { agentId, mandateId: m.id, task: m.task, by }),
+  });
 
   // CIRCUIT_BREAKER_FILE is still honoured; otherwise frozen agents live in the database.
   const breaker: CircuitBreaker = config.circuitBreakerFile ? new FileCircuitBreaker(config.circuitBreakerFile) : new SqliteCircuitBreaker(db);
@@ -118,6 +127,8 @@ export function buildRuntime(): Runtime {
       return p ? { domains: p.signInDomains, chainId: p.chainId, address: p.agentAddress, maxLifetimeSec: p.maxSignatureLifetimeSec } : null;
     },
     audit,
+    mandates,
+    mandateMode: (agentId) => policies.get(agentId)?.mandates.mode ?? null,
     revalidate: async (request) => {
       if (request.kind !== 'transaction') return null;
       const blocking = await engine.revalidate(request);
@@ -129,6 +140,7 @@ export function buildRuntime(): Runtime {
     tokenSha256: config.adminTokenSha256,
     viewerTokenSha256: config.viewerTokenSha256,
     policies: createPolicyEditor({ path: config.policyConfigPath, live: policies, audit }),
+    mandates,
     agents: () =>
       [...policies].map(([agentId, p]) => ({
         agentId,

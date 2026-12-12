@@ -2,6 +2,20 @@
 
 ## 0.14.0 (not released yet)
 
+- **Tasks (mandates).** The owner can give an agent a task: what it may do, how much, how many
+  times, until when. With `mandates.mode` set to `required`, a transaction that fits no active task
+  is refused even when the policy allows it, so an injected agent can't use the policy's full
+  room. Tasks are issued through the admin API or signed by an owner wallet in `mandates.issuers`
+  and handed in by the agent; the agent can't write its own. Matching follows what a transaction
+  does (payments, swaps, approvals, deposits, listings), including inside router batches. In
+  `optional` mode a matching task lifts the soft-limit hold instead. See
+  [docs/mandates.md](docs/mandates.md).
+- New RPC methods `holdfast_mandates` and `holdfast_submitMandate`, MCP tools `list_tasks` and
+  `submit_signed_task`, SDK methods `tasks()` and `submitSignedTask()`, admin routes under
+  `/admin/api/agents/:id/mandates`. Tasks are stored in the database (migration 2) and survive
+  restarts; new and revoked tasks are in the audit trail.
+- Every MCP tool now sets all four behaviour hints (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), which some MCP directories require.
 - **Lending and vaults are checked.** Calls to an Aave V3 Pool in `aavePools` are decoded: a
   deposit (`supply`, `deposit`, `supplyWithPermit`) must be for the agent or an allowed recipient,
   a withdrawal must go to one of them, and a repayment may only pay their debt; anything else is
