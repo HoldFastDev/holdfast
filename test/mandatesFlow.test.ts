@@ -25,6 +25,7 @@ describe('the owner gives a task, the agent works inside it', () => {
     expect(created.body).toMatchObject({ task: 'Pay invoice 42 to Treasury', status: 'active', uses: 1, used: 0 });
 
     const listed = await s.adminJson('GET', '/admin/api/agents/agent-a/mandates', { token: VIEWER_TOKEN });
+    expect(listed.body.mode).toBe('required');
     expect((listed.body.mandates as unknown[]).length).toBe(1);
 
     const tooMuch = await s.send({ to: USDC, data: transfer(TREASURY, usdc(400)) });

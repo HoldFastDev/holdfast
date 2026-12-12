@@ -30,7 +30,11 @@
     role: 'owner',
     canEditRules: false,
     rules: null,
+    tasks: {},
   };
+  // The "give a task" form for each agent survives re-renders, so a refresh never wipes what the
+  // owner is typing.
+  const taskForms = new Map();
 
   // ───────────────────────── DOM helpers ─────────────────────────
   function h(tag, props, ...children) {
@@ -134,6 +138,14 @@
   function countdown(expiresAt) {
     const s = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left`;
+  }
+
+  function timeLeft(at) {
+    const s = Math.max(0, Math.round((at - Date.now()) / 1000));
+    if (s === 0) return 'ended';
+    if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s left`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m left`;
+    return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h left`;
   }
 
   function verdictPill(ev) {
@@ -581,6 +593,7 @@
           a.frozen ? h('div', { class: 'frozen-note', text: `Frozen ${ago(Date.parse(a.frozen.frozenAt))} by ${a.frozen.frozenBy}: ${a.frozen.reason}` }) : null,
           h('div', { class: 'spend' }, h('span', { text: `Spent today ${usd(a.spentTodayUsd)}` }), h('span', { text: `limit ${usd(a.dailyLimitUsd)}` })),
           bar,
+          renderTasks(a.agentId),
         );
       }),
     );
@@ -594,6 +607,153 @@
       handleError(e);
     }
     await refresh();
+  }
+
+  // ───────────────────────── tasks ─────────────────────────
+  const MODE_NOTE = {
+    required: 'Every transaction must fit one of these tasks.',
+    optional: 'Transactions that fit a task skip the soft-limit hold.',
+  };
+
+  function renderTasks(agentId) {
+    const t = state.tasks[agentId];
+    if (!t || !t.mode || t.mode === 'off') return null;
+    const active = t.mandates.filter((m) => m.status === 'active');
+    const rows = active.map((m) =>
+      h(
+        'li',
+        { class: 'task' },
+        h(
+          'div',
+          { class: 'task-top' },
+          h('span', { class: 'task-name', text: m.task }),
+          h('span', { class: 'spacer' }),
+          state.role === 'owner' ? confirmButton('Revoke', 'Confirm revoke', 'red', 'x', () => revokeTask(agentId, m.id)) : null,
+        ),
+        h(
+          'div',
+          { class: 'task-sub' },
+          h('span', { text: `${m.uses - m.used} of ${m.uses} use${m.uses === 1 ? '' : 's'} left` }),
+          ...(m.remaining || []).filter(Boolean).map((r) => h('span', { text: r })),
+          m.maxUsd !== null ? h('span', { text: `${usd(m.maxUsd - m.spentUsd)} of ${usd(m.maxUsd)} budget left` }) : null,
+          h('span', { 'data-until': String(Date.parse(m.expiresAt)), text: timeLeft(Date.parse(m.expiresAt)) }),
+        ),
+      ),
+    );
+    return h(
+      'div',
+      { class: 'tasks' },
+      h('div', { class: 'tasks-head' }, h('span', { class: 'tasks-title', text: 'Tasks' }), h('span', { class: 'dim', text: MODE_NOTE[t.mode] || '' })),
+      rows.length ? h('ul', { class: 'task-list' }, rows) : h('div', { class: 'dim', text: t.mode === 'required' ? 'No active tasks, so every transaction is refused.' : 'No active tasks.' }),
+      state.role === 'owner' ? taskForm(agentId) : null,
+    );
+  }
+
+  /** The owner's form for a new task: a payment or a swap. Other kinds go through the admin API. */
+  function taskForm(agentId) {
+    const existing = taskForms.get(agentId);
+    if (existing) return existing;
+    const input = (name, placeholder, extra = {}) => h('input', { class: 'field', name, placeholder, autocomplete: 'off', spellcheck: 'false', ...extra });
+    const select = (name, options) => h('select', { class: 'field', name }, ...options.map(([value, text]) => h('option', { value, text })));
+    const labelled = (caption, control) => h('label', { class: 'task-field' }, h('span', { text: caption }), control);
+    const f = {
+      task: input('task', 'e.g. Pay invoice 1042', { class: 'field sans' }),
+      kind: select('kind', [
+        ['pay', 'Pay'],
+        ['swap', 'Swap'],
+      ]),
+      to: input('to', '0x…'),
+      token: input('token', 'USDC or ETH'),
+      max: input('max', '50', { inputmode: 'decimal' }),
+      sell: input('sell', 'WETH'),
+      buy: input('buy', 'USDC'),
+      maxSell: input('maxSell', '0.05', { inputmode: 'decimal' }),
+      uses: input('uses', '1', { type: 'number', min: '1', max: '1000', value: '1' }),
+      ends: select('ends', [
+        ['30m', '30 minutes'],
+        ['2h', '2 hours'],
+        ['1d', '1 day'],
+      ]),
+    };
+    f.ends.value = '2h';
+    const payRow = h('div', { class: 'task-row' }, labelled('Pay to', f.to), labelled('Token', f.token), labelled('Up to', f.max));
+    const swapRow = h('div', { class: 'task-row hidden' }, labelled('Sell', f.sell), labelled('For', f.buy), labelled('Sell up to', f.maxSell));
+    f.kind.addEventListener('change', () => {
+      payRow.classList.toggle('hidden', f.kind.value !== 'pay');
+      swapRow.classList.toggle('hidden', f.kind.value !== 'swap');
+    });
+    const status = h('div', { class: 'rules-status', role: 'status' });
+    const body = h(
+      'div',
+      { class: 'task-form hidden' },
+      labelled('What is it for?', f.task),
+      h('div', { class: 'task-row' }, labelled('Kind', f.kind), labelled('Times', f.uses), labelled('Ends in', f.ends)),
+      payRow,
+      swapRow,
+      h(
+        'div',
+        { class: 'rules-actions' },
+        status,
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Cancel'),
+        h('button', { class: 'btn green', type: 'button', onclick: () => submit() }, icon('play'), 'Give task'),
+      ),
+    );
+    const open = h('button', { class: 'btn ghost task-open', type: 'button', onclick: () => (body.classList.remove('hidden'), open.classList.add('hidden'), f.task.focus()) }, '+ Give a task');
+    const wrap = h('div', null, open, body);
+    const close = () => {
+      body.classList.add('hidden');
+      open.classList.remove('hidden');
+      status.textContent = '';
+    };
+    const submit = async () => {
+      const allow =
+        f.kind.value === 'pay'
+          ? [{ pay: { to: f.to.value.trim(), token: f.token.value.trim(), max: f.max.value.trim() } }]
+          : [{ swap: { sell: f.sell.value.trim(), buy: f.buy.value.trim(), maxSell: f.maxSell.value.trim() } }];
+      const payload = { task: f.task.value.trim(), allow, uses: Number(f.uses.value) || 1, expiresIn: f.ends.value };
+      status.className = 'rules-status';
+      status.textContent = 'Checking…';
+      try {
+        const res = await fetch(`/admin/api/agents/${encodeURIComponent(agentId)}/mandates`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${state.token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) throw new Unauthorized();
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          status.className = 'rules-status err';
+          // The API names the field (allow[0].pay.token: …); the form already shows which one.
+          status.textContent = String(out.error || `HTTP ${res.status}`).replace(/^[\w.[\]]+: /, '');
+          return;
+        }
+        for (const el of [f.task, f.to, f.token, f.max, f.sell, f.buy, f.maxSell]) el.value = '';
+        f.uses.value = '1';
+        close();
+        toast(`Task given to ${agentId}: ${out.task}`, 'ok');
+        await refresh();
+      } catch (e) {
+        handleError(e);
+      }
+    };
+    taskForms.set(agentId, wrap);
+    return wrap;
+  }
+
+  async function revokeTask(agentId, id) {
+    try {
+      await api(`/agents/${encodeURIComponent(agentId)}/mandates/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
+      toast('Task revoked. It stops at the next request.', 'ok');
+    } catch (e) {
+      handleError(e);
+    }
+    await refresh();
+  }
+
+  async function loadTasks(agents) {
+    const lists = await Promise.all(agents.map((a) => api(`/agents/${encodeURIComponent(a.agentId)}/mandates`).catch(() => null)));
+    state.tasks = Object.fromEntries(agents.map((a, i) => [a.agentId, lists[i]]));
   }
 
   // ───────────────────────── activity feed ─────────────────────────
@@ -782,6 +942,7 @@
     }
     state.overview = overview;
     state.pending = approvals.pending;
+    await loadTasks(overview.agents);
     renderKpis();
     renderApprovals();
     renderAgents();
@@ -795,6 +956,7 @@
   function tick() {
     for (const el of document.querySelectorAll('[data-expires]')) el.textContent = countdown(Number(el.dataset.expires));
     for (const el of document.querySelectorAll('[data-at]')) el.textContent = ago(Number(el.dataset.at));
+    for (const el of document.querySelectorAll('[data-until]')) el.textContent = timeLeft(Number(el.dataset.until));
   }
 
   async function start() {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0 (not released yet)
+
+- **Tasks in the dashboard.** Each agent with tasks turned on shows its active tasks, with what is
+  left, how many uses remain and when each ends, and the owner can give a payment or swap task or
+  revoke one without touching the API.
+- **elizaOS plugin.** `@holdfastdev/plugin-holdfast` gives an elizaOS agent Holdfast's tools as
+  actions, and a provider with its address and tasks. See [integrations/elizaos](integrations/elizaos).
+
 ## 0.14.1
 
 - The npm package now includes TypeScript type definitions, so `@holdfastdev/holdfast/sdk` is

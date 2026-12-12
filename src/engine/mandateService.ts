@@ -28,6 +28,11 @@ export class MandateService {
   }
 
   /** Every mandate of the agent (active first), or null for an unknown agent. */
+  /** off, optional or required; null for an unknown agent. */
+  mode(agentId: string): 'off' | 'optional' | 'required' | null {
+    return this.deps.policyFor(agentId)?.mandates.mode ?? null;
+  }
+
   list(agentId: string, activeOnly = false): Record<string, unknown>[] | null {
     const policy = this.deps.policyFor(agentId);
     if (!policy) return null;

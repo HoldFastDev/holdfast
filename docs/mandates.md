@@ -30,7 +30,9 @@ apply. The task is a second, narrower gate.
 
 ## Giving a task
 
-From the admin API, with the owner token:
+In the dashboard, each agent with tasks turned on has a Tasks section: its active tasks, with what
+is left of each and when it ends, a Revoke button, and a form for a new payment or swap task. Other
+kinds of task go through the admin API, with the owner token:
 
 ```bash
 curl -X POST https://holdfast.example/admin/api/agents/agent-a/mandates \

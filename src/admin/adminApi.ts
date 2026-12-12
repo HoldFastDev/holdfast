@@ -380,8 +380,9 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
         }
         const listMandates = /^\/agents\/([^/]+)\/mandates$/.exec(route);
         if (listMandates && deps.mandates) {
-          const list = deps.mandates.list(decodeURIComponent(listMandates[1]!));
-          return list ? json(200, { mandates: list }) : json(404, { error: 'unknown agent' });
+          const agentId = decodeURIComponent(listMandates[1]!);
+          const list = deps.mandates.list(agentId);
+          return list ? json(200, { mode: deps.mandates.mode(agentId), mandates: list }) : json(404, { error: 'unknown agent' });
         }
       }
       if (method === 'POST') {
