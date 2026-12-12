@@ -1,0 +1,43 @@
+{
+  "name": "@holdfastdev/agentkit",
+  "version": "0.1.0",
+  "description": "Holdfast for Coinbase AgentKit: a wallet provider whose every transaction is checked against the owner's policy before it is signed.",
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HoldFastDev/holdfast.git",
+    "directory": "integrations/agentkit"
+  },
+  "homepage": "https://github.com/HoldFastDev/holdfast/tree/main/integrations/agentkit",
+  "keywords": ["agentkit", "coinbase", "ai-agents", "wallet", "firewall", "security", "holdfast"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@holdfastdev/holdfast": "^0.14.1"
+  },
+  "peerDependencies": {
+    "@coinbase/agentkit": ">=0.10.0",
+    "viem": "^2.30.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@coinbase/agentkit": "^0.10.4",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.2",
+    "viem": "2.38.3",
+    "vitest": "^5.1.2",
+    "zod": "^3.23.8"
+  },
+  "publishConfig": { "access": "public" }
+}

@@ -25,8 +25,9 @@ signed, so a hijacked agent can only do what its owner allowed.
 - **A human for the big ones.** Anything over a limit goes to the owner's phone with the
   simulated balance changes; one tap approves it, or rejects it and freezes the agent.
 - **Works with the agent you already have.** Claude Code, Cursor and other MCP agents get wallet
-  tools in one line of config. Anything else points its Ethereum RPC URL at Holdfast; no wallet
-  migration.
+  tools in one line of config. Coinbase AgentKit agents swap in
+  [one wallet provider](integrations/agentkit). Anything else points its Ethereum RPC URL at
+  Holdfast; no wallet migration.
 
 ```mermaid
 flowchart LR

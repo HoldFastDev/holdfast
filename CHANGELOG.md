@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.1
+
+- The npm package now includes TypeScript type definitions, so `@holdfastdev/holdfast/sdk` is
+  typed (0.14.0 shipped JavaScript only).
+- **Coinbase AgentKit integration.** `@holdfastdev/agentkit` is an AgentKit wallet provider whose
+  key Holdfast holds: every AgentKit action's transactions and signatures are checked before
+  they're signed, and two actions let the model read its tasks and the owner's answers. See
+  [integrations/agentkit](integrations/agentkit).
+
 ## 0.14.0
 
 - **Tasks (mandates).** The owner can give an agent a task: what it may do, how much, how many
