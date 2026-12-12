@@ -296,7 +296,7 @@
           input,
           h('button', { class: 'btn primary', type: 'button', onclick: submit, text: 'Sign in' }),
           err,
-          h('div', { class: 'hint', text: 'Create a token with: npm run admin:token' }),
+          h('div', { class: 'hint', text: 'Use the token printed when you set up Holdfast.' }),
         ),
       ),
     );
@@ -307,6 +307,15 @@
     sessionStorage.removeItem(TOKEN_KEY);
     state.token = null;
     renderLogin();
+  }
+
+  /** "Frozen 2m ago from the dashboard. All requests are refused." */
+  function freezeNote(f) {
+    const by = String(f.frozenBy || '');
+    const where = by.startsWith('dashboard') ? 'from the dashboard' : by.startsWith('telegram') ? 'from Telegram' : by ? `by ${by}` : '';
+    const reason = String(f.reason || '');
+    const why = /^owner rejected approval/.test(reason) ? 'after you rejected a request' : reason && reason !== 'frozen from the dashboard' ? `(${reason})` : '';
+    return `Frozen ${ago(Date.parse(f.frozenAt))}${where ? ` ${where}` : ''}${why ? ` ${why}` : ''}. All requests are refused.`;
   }
 
   // ───────────────────────── shell ─────────────────────────
@@ -322,6 +331,7 @@
     els.agents = h('div', { class: 'panel-body' });
     els.version = h('span', { class: 'dim mono' });
     els.rules = h('div', { class: 'panel-body rules' });
+    els.rulesFile = h('span', { class: 'dim mono' });
 
     for (const [key, label] of FILTERS) {
       els.tabs.append(
@@ -380,7 +390,7 @@
         h(
           'section',
           { class: 'panel rules-panel', 'aria-label': 'Rules' },
-          h('div', { class: 'panel-head' }, h('h2', { text: 'Rules' }), h('div', { class: 'spacer' }), h('span', { class: 'dim', text: 'config/policies.json' })),
+          h('div', { class: 'panel-head' }, h('h2', { text: 'Rules' }), h('div', { class: 'spacer' }), els.rulesFile),
           els.rules,
         ),
       ),
@@ -460,6 +470,7 @@
   async function openRules() {
     try {
       state.rules = await api('/policies');
+      if (state.rules.file) els.rulesFile.textContent = state.rules.file;
       renderRules();
     } catch (e) {
       handleError(e);
@@ -478,13 +489,13 @@
     if (!o) return;
     const t = o.totals24h;
     const frozen = o.agents.filter((a) => a.frozen).length;
-    const kpi = (label, value, sub, color) =>
-      h('div', { class: 'kpi', style: `--kpi-color:${color}` }, h('div', { class: 'label', text: label }), h('div', { class: 'value', text: value }), h('div', { class: 'sub', text: sub }));
+    const kpi = (label, value, sub, tone) =>
+      h('div', { class: `kpi${tone ? ` ${tone}` : ''}` }, h('div', { class: 'label', text: label }), h('div', { class: 'value', text: value }), h('div', { class: 'sub', text: sub }));
     els.kpis.replaceChildren(
-      kpi('Blocked · 24h', String(t.blocked + t.refused), t.blockedUsd > 0 ? `${compactUsd(t.blockedUsd)} stopped` : 'attacks and policy violations', 'var(--red)'),
-      kpi('Held for you · 24h', String(t.held), `${o.pendingCount} waiting now`, 'var(--amber)'),
-      kpi('Allowed · 24h', String(t.allowed + t.approved), `${compactUsd(t.allowedUsd)} moved${t.approved > 0 ? ` · ${t.approved} approved by you` : ''}`, 'var(--green)'),
-      kpi('Agents', String(o.agents.length), frozen > 0 ? `${frozen} frozen` : 'all active', 'var(--accent)'),
+      kpi('Blocked in 24 hours', String(t.blocked + t.refused), t.blockedUsd > 0 ? `${compactUsd(t.blockedUsd)} stopped` : 'attacks and rule violations', t.blocked + t.refused > 0 ? 'bad' : ''),
+      kpi('Waiting for you', String(o.pendingCount), `${t.held} held in 24 hours`, o.pendingCount > 0 ? 'warn' : ''),
+      kpi('Sent in 24 hours', String(t.allowed + t.approved), `${compactUsd(t.allowedUsd)}${t.approved > 0 ? `, ${t.approved} approved by you` : ''}`, ''),
+      kpi('Agents', String(o.agents.length), frozen > 0 ? `${frozen} frozen` : 'all active', frozen > 0 ? 'alert-sub' : ''),
     );
     els.version.textContent = `v${o.version}`;
   }
@@ -514,7 +525,7 @@
         return h(
           'div',
           { class: 'approval' },
-          h('div', { class: 'approval-head' }, h('span', { class: 'pill amber', text: 'Approval' }), h('span', { class: 'title', text: a.agentId }), h('span', { class: 'spacer' }), cd),
+          h('div', { class: 'approval-head' }, h('span', { class: 'title', text: a.agentId }), h('span', { class: 'spacer' }), cd),
           (a.summary || []).length ? h('ul', { class: 'does' }, a.summary.map((line) => h('li', { text: line }))) : null,
           h('div', { class: 'reason', text: a.reason }),
           h(
@@ -523,8 +534,8 @@
             a.taskNote ? h('dt', { text: 'Task' }) : null,
             a.taskNote ? h('dd', { text: a.taskNote }) : null,
             h('dt', { text: 'Action' }),
-            h('dd', { text: `${a.kind === 'typedData' ? 'Sign typed data' : 'Send transaction'}${a.calls.length ? ` · ${a.calls.join(' → ')}` : ''}` }),
-            h('dt', { text: 'Target' }),
+            h('dd', { text: `${a.kind === 'typedData' ? 'Sign typed data' : 'Send transaction'}${a.calls.length ? ` (${a.calls.join(', then ')})` : ''}` }),
+            h('dt', { text: a.calls.length ? 'Contract' : 'To' }),
             h('dd', { class: 'mono' }, short(a.target), a.target ? copyButton(a.target) : null),
             h('dt', { text: 'Value' }),
             h('dd', { text: usd(a.txUsd) }),
@@ -548,7 +559,7 @@
   async function decide(approvalId, action) {
     try {
       const res = await api(`/approvals/${encodeURIComponent(approvalId)}/${action}`, { method: 'POST' });
-      if (res.ok) toast(action === 'approve' ? `Approved. ${res.result ? `Result: ${short(String(res.result))}` : ''}` : 'Rejected. The agent is frozen.', 'ok');
+      if (res.ok) toast(action === 'approve' ? (res.result ? `Approved and sent: ${short(String(res.result))}` : 'Approved and sent.') : 'Rejected. The agent is frozen.', 'ok');
       else toast(res.message || 'Not done', 'bad');
     } catch (e) {
       handleError(e);
@@ -591,10 +602,10 @@
             h('span', { class: 'mono' }, short(a.address), copyButton(a.address)),
             a.managedKey ? h('span', { class: 'keytag' }, icon('key'), 'Key held by Holdfast') : h('span', { text: 'Agent-held key' }),
             h('span', { text: `Chain ${a.chainId}` }),
-            h('span', { text: `${a.stats24h.blocked + a.stats24h.refused} blocked · ${a.stats24h.allowed} allowed (24h)` }),
+            h('span', { text: `Last 24 hours: ${a.stats24h.blocked + a.stats24h.refused} blocked, ${a.stats24h.allowed + a.stats24h.approved} sent` }),
           ),
-          a.frozen ? h('div', { class: 'frozen-note', text: `Frozen ${ago(Date.parse(a.frozen.frozenAt))} by ${a.frozen.frozenBy}: ${a.frozen.reason}` }) : null,
-          h('div', { class: 'spend' }, h('span', { text: `Spent today ${usd(a.spentTodayUsd)}` }), h('span', { text: `limit ${usd(a.dailyLimitUsd)}` })),
+          a.frozen ? h('div', { class: 'frozen-note', text: freezeNote(a.frozen) }) : null,
+          h('div', { class: 'spend' }, h('span', { text: `Spent today ${usd(a.spentTodayUsd)}` }), h('span', { text: `Daily limit ${usd(a.dailyLimitUsd)}` })),
           bar,
           renderTasks(a.agentId),
         );
@@ -970,6 +981,15 @@
       return handleError(e);
     }
     connectStream();
+  }
+
+  // `holdfast try` opens /dashboard#token=…: the fragment never leaves the browser. Take it, keep it
+  // for this tab only, and drop it from the address bar and history.
+  const fromLink = /^#token=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+  if (fromLink) {
+    state.token = fromLink[1];
+    sessionStorage.setItem(TOKEN_KEY, state.token);
+    history.replaceState(null, '', location.pathname + location.search);
   }
 
   setInterval(tick, 1000);

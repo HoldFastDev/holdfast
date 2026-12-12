@@ -5,7 +5,16 @@ function replacer(_key: string, value: unknown): unknown {
   return typeof value === 'bigint' ? value.toString() : value;
 }
 
+const RANK: Record<string, number> = { info: 0, warn: 1, error: 2, silent: 3 };
+
+/** LOG_LEVEL=info (default), warn, error or silent; read on every write so it can change at run time. */
+function enabled(level: Level): boolean {
+  const min = RANK[process.env.LOG_LEVEL?.trim().toLowerCase() ?? 'info'] ?? 0;
+  return RANK[level]! >= min;
+}
+
 function write(level: Level, event: string, fields: Record<string, unknown>): void {
+  if (!enabled(level)) return;
   const line = JSON.stringify({ level, time: new Date().toISOString(), event, ...fields }, replacer);
   if (level === 'error') console.error(line);
   else console.log(line);

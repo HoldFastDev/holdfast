@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { parsePolicyConfig, PolicyConfigError, type AgentPolicy, type PolicyConfig } from '../engine/config.js';
 import type { AuditLog } from '../store/auditLog.js';
 
@@ -20,7 +21,7 @@ export const MAX_POLICY_BYTES = 512 * 1024;
 export type PolicyUpdateResult = { ok: true; version: string; changed: string[] } | { ok: false; status: 400 | 409 | 413; error: string };
 
 export interface PolicyEditor {
-  read(): { document: string; version: string };
+  read(): { document: string; version: string; file: string };
   update(document: string, version: string, actor: string): PolicyUpdateResult;
 }
 
@@ -46,7 +47,7 @@ export function createPolicyEditor(opts: { path: string; live: PolicyConfig; aud
   return {
     read() {
       const document = readFileSync(opts.path, 'utf8');
-      return { document, version: versionOf(document) };
+      return { document, version: versionOf(document), file: basename(opts.path) };
     },
 
     update(document, version, actor) {

@@ -6,6 +6,14 @@
   sentences built from the decoded calls ("Pays 600 USDC to 0x2222…", "Lets 0x68b3… spend all of
   the agent's USDC"), then whether it fits one of the owner's tasks, then why it was held. The
   technical details follow.
+- **`holdfast try`.** `npx -y @holdfastdev/holdfast try` runs Holdfast on a sandbox chain with a
+  throwaway agent, opens the dashboard already signed in, and has a scripted agent make five
+  requests: one sent, three refused, one held for you to decide. Nothing to set up and no real
+  money. `holdfast` with no command still runs the MCP server, so existing MCP configs are unchanged.
+- **A quieter dashboard.** Flat panels, plain status labels and one colour per meaning, so what
+  needs attention stands out. The stats now count owner-approved payments as sent, a frozen agent
+  says how and when it was frozen, and the rules panel names the file it edits.
+- **`LOG_LEVEL`** (`info`, `warn`, `error` or `silent`) sets how much Holdfast logs.
 - **GOAT integration.** `@holdfastdev/goat` is a GOAT EVM wallet client whose key Holdfast holds.
   See [integrations/goat](integrations/goat).
 

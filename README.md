@@ -95,6 +95,17 @@ right payee the wrong amount, paying an invoice twice or swapping the wrong way.
 so a repeated payment gets through
 ([results](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.14.0-tasks.md)).
 
+## Try it in a minute
+
+```bash
+npx -y @holdfastdev/holdfast try
+```
+
+No keys, no RPC URL, no real money: Holdfast starts on a sandbox chain with a throwaway agent and
+a small set of rules, opens its dashboard, and a scripted agent makes five requests. A normal
+payment goes through, two attacks and a signing trick are refused, and a payment over the limit
+waits in the dashboard for you to approve or reject.
+
 ## Quick start
 
 Requires Node.js 22.13 or newer.
