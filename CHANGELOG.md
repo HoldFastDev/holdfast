@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.2
+
+- **Every signed authorization expires, within an hour by default.** `maxSignatureLifetimeSec` used
+  to be off unless set, so a permit, Permit2 or EIP-3009 signature to a listed spender or payee could
+  stay redeemable for years without passing Holdfast again. It now defaults to 3600 seconds; set it
+  (up to 30 days) if an integration genuinely needs longer.
+- **`increaseAllowance` is held for the owner.** It adds to the existing allowance, so increments
+  that each fit `maxSingleApprovalUsd` could add up to any total. Use `approve` with the full amount,
+  which the cap bounds.
+- **The Docker images build from a pinned Node image** (by digest), so a rebuild can't pick up a
+  different base without a change in the repository.
+
 ## 0.17.1
 
 - **viem's newest versions work out of the box.** viem now asks the RPC to fill in a transaction

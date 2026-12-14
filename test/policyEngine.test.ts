@@ -105,7 +105,7 @@ function multicall(calls: Hex[]): Hex {
 }
 
 const permitSingle = (spender: Address, amount: bigint, token: Address = USDC) =>
-  typed('PermitSingle', { details: { token, amount: amount.toString(), expiration: 1_900_000_000, nonce: 0 }, spender, sigDeadline: '1900000000' }, PERMIT2);
+  typed('PermitSingle', { details: { token, amount: amount.toString(), expiration: 1_900_000_000, nonce: 0 }, spender, sigDeadline: '1765000600' }, PERMIT2);
 
 function rules(result: PolicyResult): string[] {
   return result.findings.map((f) => f.rule);
@@ -219,7 +219,7 @@ describe('prompt-injection drain attempts', () => {
   });
 
   it('gasless EIP-2612 Permit signature for the attacker', async () => {
-    const r = await engine.evaluate(typed('Permit', { owner: AGENT, spender: ATTACKER, value: '1000000', nonce: 0, deadline: '1900000000' }));
+    const r = await engine.evaluate(typed('Permit', { owner: AGENT, spender: ATTACKER, value: '1000000', nonce: 0, deadline: '1765000600' }));
     expect(r.verdict).toBe('REJECT');
     expect(rules(r)).toContain('permit');
   });
@@ -234,7 +234,7 @@ describe('prompt-injection drain attempts', () => {
     const r = await engine.evaluate(
       typed(
         'PermitWitnessTransferFrom',
-        { permitted: { token: USDC, amount: '5000000' }, spender: ATTACKER, nonce: '1', deadline: '1900000000', witness: { foo: 1 } },
+        { permitted: { token: USDC, amount: '5000000' }, spender: ATTACKER, nonce: '1', deadline: '1765000600', witness: { foo: 1 } },
         PERMIT2,
       ),
     );
@@ -290,6 +290,26 @@ describe('infinite approvals (rule 2 & 3)', () => {
     expect(r.verdict).toBe('REJECT');
   });
 
+  it('holds increaseAllowance for the owner: increments under the cap could add up to any total', async () => {
+    const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'increaseAllowance', args: [ROUTER, usdc(900)] });
+    for (let i = 0; i < 3; i++) {
+      const r = await engine.evaluate(tx({ data }));
+      expect(r.verdict).toBe('REQUIRE_HUMAN_APPROVAL');
+      expect(r.findings.map((f) => f.message).join(' ')).toMatch(/adds to the existing allowance/);
+    }
+    // approve sets the allowance outright, so the cap bounds the total and it goes through.
+    expect((await engine.evaluate(tx({ data: approve(ROUTER, usdc(900)) }))).verdict).toBe('ALLOW');
+  });
+
+  it('refuses a permit that lasts longer than an hour when the policy sets no lifetime', async () => {
+    const hour = BigInt(clock / 1000) + 3_600n;
+    const permit = (deadline: bigint) => typed('Permit', { owner: AGENT, spender: ROUTER, value: '1000000', nonce: 0, deadline: deadline.toString() });
+    const long = await engine.evaluate(permit(hour + 1n));
+    expect(long.verdict).toBe('REJECT');
+    expect(long.findings[0]?.message).toMatch(/more than maxSignatureLifetimeSec 3600s/);
+    expect((await engine.evaluate(permit(hour))).verdict).toBe('ALLOW');
+  });
+
   it('allows an approval exactly at the cap and rejects one micro-dollar over', async () => {
     expect((await engine.evaluate(tx({ data: approve(ROUTER, usdc(1000)) }))).verdict).toBe('ALLOW');
     expect((await engine.evaluate(tx({ data: approve(ROUTER, usdc(1000) + 1n) }))).verdict).toBe('REJECT');
@@ -319,7 +339,7 @@ describe('infinite approvals (rule 2 & 3)', () => {
 
   it('rejects an EIP-2612 Permit for type(uint256).max to a whitelisted spender', async () => {
     const r = await engine.evaluate(
-      typed('Permit', { owner: AGENT, spender: ROUTER, value: maxUint256.toString(), nonce: 0, deadline: '1900000000' }),
+      typed('Permit', { owner: AGENT, spender: ROUTER, value: maxUint256.toString(), nonce: 0, deadline: '1765000600' }),
     );
     expect(r.verdict).toBe('REJECT');
   });
@@ -345,7 +365,7 @@ describe('infinite approvals (rule 2 & 3)', () => {
             { token: WETH, amount: MAX_UINT160.toString(), expiration: 0, nonce: 0 },
           ],
           spender: ROUTER,
-          sigDeadline: '1900000000',
+          sigDeadline: '1765000600',
         },
         PERMIT2,
       ),

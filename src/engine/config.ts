@@ -10,6 +10,12 @@ export type AddressKey = string;
 
 export const addressKey = (address: string): AddressKey => address.toLowerCase();
 
+/**
+ * A permit or transfer authorization can be redeemed without passing Holdfast again, so none may
+ * last longer than this unless the owner sets maxSignatureLifetimeSec.
+ */
+export const DEFAULT_SIGNATURE_LIFETIME_SEC = 3600;
+
 export interface TokenPolicy {
   standard: 'erc20' | 'erc721';
   symbol: string;
@@ -66,7 +72,8 @@ export interface AgentPolicy {
   /** Worst-case gas fee (gas × maxFeePerGas) allowed per transaction, micro-USD. */
   maxTxFeeUsd: bigint;
   /** If set, permit-style signatures must expire within this many seconds. */
-  maxSignatureLifetimeSec: number | null;
+  /** How long a permit or transfer authorization may stay usable. Always set: an hour unless the policy says otherwise. */
+  maxSignatureLifetimeSec: number;
   /** Seaport orders (marketplace listings) the agent signs must end within this many seconds. */
   maxOrderLifetimeSec: number;
   /**
@@ -365,7 +372,7 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     // Defaults to the soft limit: losing more than that on one trade always blocks.
     maxSingleTxUsd: raw.maxSingleTxUsd === undefined ? softLimitUsd : readFixed(raw.maxSingleTxUsd, USD_DECIMALS, `${p}.maxSingleTxUsd`),
     maxTxFeeUsd: raw.maxTxFeeUsd === undefined ? 50_000_000n : readFixed(raw.maxTxFeeUsd, USD_DECIMALS, `${p}.maxTxFeeUsd`),
-    maxSignatureLifetimeSec: typeof lifetime === 'number' ? lifetime : null,
+    maxSignatureLifetimeSec: typeof lifetime === 'number' ? lifetime : DEFAULT_SIGNATURE_LIFETIME_SEC,
     maxOrderLifetimeSec: orderLifetime,
     orderFeeRecipients: readAddressSet(raw.orderFeeRecipients, `${p}.orderFeeRecipients`, false),
     aavePools: readAddressSet(raw.aavePools, `${p}.aavePools`, false),

@@ -35,7 +35,7 @@ included in responses or logs.
 | # | Rule | Verdict |
 | --- | --- | --- |
 | 1 | `to` must be in `allowedContracts` (contract deployment always blocked) | REJECT |
-| 2 | `approve` / `increaseAllowance` (also Permit2 `approve`, ERC-721 `approve`, on-chain `permit`): spender must be in `whitelistedSpenders` and value ≤ `maxSingleApprovalUsd` | REJECT |
+| 2 | `approve` (also Permit2 `approve`, ERC-721 `approve`, on-chain `permit`): spender must be in `whitelistedSpenders` and value ≤ `maxSingleApprovalUsd`. `increaseAllowance` is checked the same way and then held for the owner, because it adds to the existing allowance and increments under the cap could add up to any total | REJECT / REVIEW |
 | 3 | `eth_signTypedData_v4` EIP-2612 / DAI / Permit2 (single, batch, transfer, witness) messages: same spender and cap checks | REJECT |
 | 4 | Rolling 24h spend: `txUsd > softLimitUsd` or projected 24h total `> dailyLimitUsd` | REQUIRE_HUMAN_APPROVAL |
 
@@ -102,7 +102,9 @@ amountInMaximum) and the credit a guarantee (amountOutMinimum or amountOut).
 The plan-level rules above apply across V4 and the other commands together.
 
 All USD math is fixed-point bigint and rounds valuations up. Approving zero is treated as a
-revocation and allowed. Approvals do not count toward the spend limits.
+revocation and allowed. Approvals do not count toward the spend limits: they are bounded by
+`whitelistedSpenders` and `maxSingleApprovalUsd` instead, which is why `increaseAllowance`, whose
+total Holdfast can't see, is held.
 
 ## Pre-execution simulation
 
@@ -192,7 +194,7 @@ fields:
 | `agentAddress` | **required** | Signer pin; stops cross-agent policy use and freeze evasion |
 | `authTokenSha256` | none | sha256 of the agent's bearer token (`Authorization: Bearer …` / `X-Agent-Token`) |
 | `maxTxFeeUsd` | 50 | Cap on `gas × maxFeePerGas`; worst-case fee also counts as spend |
-| `maxSignatureLifetimeSec` | off | Permit / Permit2 / EIP-3009 deadlines must fall within this window |
+| `maxSignatureLifetimeSec` | 3600 (an hour) | Permit / Permit2 / EIP-3009 deadlines must fall within this window, 60 to 2,592,000 seconds. A signed authorization can be redeemed later without passing Holdfast again, so every one must expire |
 | `enforceMinOutput` | off | Swap `amountOutMinimum` / `amountInMaximum` must be within `maxSlippageBps` of configured prices (blocks sandwichable swaps) |
 | `uniswapV2Routers`, `uniswapV2Factory`, `uniswapV2PairInitCodeHash` | Ethereum V2 | V2 swap decoding and pair derivation |
 | `universalRouters` | none | Universal Routers whose `execute()` plans are decoded (see above) |
@@ -356,7 +358,7 @@ limits of their own:
 | to any other payee, up to `maxPaymentUsd` and within `dailyLimitUsd` over 24 hours | signed, counted against both the x402 budget and the agent's daily limit |
 | to any other payee, over either limit | REQUIRE_HUMAN_APPROVAL |
 | to a known scam address or a lookalike of a trusted one | BLOCK_CRITICAL, as always |
-| to any other payee, valid for longer than `maxSignatureLifetimeSec` (an hour if that isn't set) | REJECT: an authorization that lasts can be redeemed after the service is gone |
+| to any other payee, valid for longer than `maxSignatureLifetimeSec` (an hour unless set) | REJECT: an authorization that lasts can be redeemed after the service is gone |
 | `ReceiveWithAuthorization` to a payee not listed | REJECT (only a contract call by the payee redeems it; x402 doesn't use it) |
 
 Without `x402`, a payee must be in `allowedRecipients`. `x402.dailyLimitUsd` can't exceed the

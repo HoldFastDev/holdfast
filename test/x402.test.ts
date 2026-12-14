@@ -104,15 +104,15 @@ describe('x402 payments', () => {
     expect(await outcome(account.signTypedData(payment(SERVICE, cents(10), 'ReceiveWithAuthorization')))).toBe('blocked');
   });
 
-  it('refuses a payment to an unlisted payee that stays valid for more than an hour, even with no lifetime set', async () => {
+  it('refuses any payment authorization that stays valid for more than an hour, unless the owner allows longer', async () => {
     const { account } = setup();
-    const long = payment(SERVICE, cents(10));
-    long.message.validBefore = BigInt(Math.floor(Date.now() / 1000) + 30 * 86_400);
-    const err = await account.signTypedData(long).catch((e: unknown) => e);
-    expect((err as HoldfastSignatureRefused).outcome.status).toBe('blocked');
-    const listed = payment(TREASURY, cents(10));
-    listed.message.validBefore = BigInt(Math.floor(Date.now() / 1000) + 30 * 86_400);
-    expect(await outcome(account.signTypedData(listed))).toBe('signed');
+    const month = BigInt(Math.floor(Date.now() / 1000) + 30 * 86_400);
+    for (const payee of [SERVICE, TREASURY]) {
+      const long = payment(payee, cents(10));
+      long.message.validBefore = month;
+      const err = await account.signTypedData(long).catch((e: unknown) => e);
+      expect((err as HoldfastSignatureRefused).outcome.status).toBe('blocked');
+    }
   });
 
   it('refuses limits that make no sense', () => {

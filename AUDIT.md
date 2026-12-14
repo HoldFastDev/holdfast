@@ -288,3 +288,24 @@ when a request is signed, so a transaction that never lands still uses its task.
 Holdfast can't decode fits only a task that names that contract and function. A signed task is only
 as good as the owner's reading of the text their wallet shows.
 
+
+## Outside review (v0.17.2)
+
+An outside review in December 2026 read the documentation and this file and listed what it would
+attack first. Two of its findings held up against the code and are fixed:
+
+- **`increaseAllowance` could add up past the approval cap.** Each call was checked against
+  `maxSingleApprovalUsd` on its own, but the function adds to the existing allowance, so a hijacked
+  agent could raise a whitelisted spender's allowance in steps to any total. `approve`, which sets the
+  allowance outright, was not affected. `increaseAllowance` is now held for the owner.
+- **Signed authorizations didn't have to expire.** `maxSignatureLifetimeSec` was off unless the
+  owner set it, so a permit or EIP-3009 authorization to a listed spender or payee could stay
+  redeemable for years, long after the request that produced it. It now defaults to an hour, and
+  every permit, Permit2 and EIP-3009 signature must expire within it.
+
+Points it raised that were already handled or are deployment choices: each agent's spend ledger
+is atomic within one database, so running two instances for the same wallet isn't supported until
+a shared store exists (DEPLOY.md); contracts behind upgradeable proxies are trusted at their address, and
+re-simulation just before broadcast narrows but can't close the gap if the implementation changes
+in between; `allowedTypedDataPrimaryTypes` skips content checks by design and should only list types
+the owner trusts; owner-configured token prices are used as given.

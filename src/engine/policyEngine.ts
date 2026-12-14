@@ -231,7 +231,6 @@ interface CallContext {
 }
 
 /** Longest an x402 payment to an unlisted payee may stay valid when the policy sets no lifetime. */
-const X402_MAX_LIFETIME_SEC = 3600;
 
 class Analysis {
   readonly findings: Finding[] = [];
@@ -922,9 +921,16 @@ export class PolicyEngine {
         this.notePay(a, token, args[1], args[2]);
         return this.addOutflow(a, token, args[2], 'ERC-20 transferFrom');
       case 'approve':
-      case 'increaseAllowance':
         // Rule 2
-        return this.checkApproval(ctx.policy, token, args[0], args[1], `ERC-20 ${fn}`, a);
+        return this.checkApproval(ctx.policy, token, args[0], args[1], 'ERC-20 approve', a);
+      case 'increaseAllowance':
+        // Rule 2, and more: approve sets the allowance, but increaseAllowance adds to whatever is
+        // already there, so repeated increments under the cap would add up to any amount.
+        this.checkApproval(ctx.policy, token, args[0], args[1], 'ERC-20 increaseAllowance', a);
+        if ((asUint(args[1]) ?? 0n) > 0n) {
+          a.review('approval', 'ERC-20 increaseAllowance adds to the existing allowance, so the total can exceed maxSingleApprovalUsd; use approve with the full amount instead');
+        }
+        return;
       case 'permit':
         return this.checkApproval(ctx.policy, token, args[1], args[2], 'ERC-20 permit', a);
       case 'decreaseAllowance':
@@ -1815,7 +1821,7 @@ export class PolicyEngine {
       if (value === null) return a.reject('typedData', `EIP-3009 ${primaryType}: value is not a valid amount`);
       // A payment to a payee nobody listed must expire within an hour even if the policy sets no
       // lifetime: an authorization that lasts can be redeemed long after the service is gone.
-      this.checkSignatureLifetime(policy, message.validBefore, `EIP-3009 ${primaryType}`, a, listed ? null : X402_MAX_LIFETIME_SEC);
+      this.checkSignatureLifetime(policy, message.validBefore, `EIP-3009 ${primaryType}`, a);
       // A signed payment (x402 and similar): valued and counted against the same limits as a transfer.
       if (to !== addressKey(req.from)) {
         a.outflows.push({ asset: verifyingContract, amount: value, label: `EIP-3009 ${primaryType}` });
@@ -1982,10 +1988,9 @@ export class PolicyEngine {
 
   // ─────────────── shared checks ───────────────
 
-  /** Optional per-agent cap on how long a signature stays usable. */
-  private checkSignatureLifetime(policy: AgentPolicy, deadlineArg: unknown, label: string, a: Analysis, fallbackSec: number | null = null): void {
-    const lifetime = policy.maxSignatureLifetimeSec ?? fallbackSec;
-    if (lifetime === null) return;
+  /** Every authorization the agent signs must expire, within maxSignatureLifetimeSec (an hour by default). */
+  private checkSignatureLifetime(policy: AgentPolicy, deadlineArg: unknown, label: string, a: Analysis): void {
+    const lifetime = policy.maxSignatureLifetimeSec;
     const deadline = asUint(deadlineArg);
     const nowSec = BigInt(Math.floor(this.now() / 1000));
     if (deadline === null || deadline === 0n) {
@@ -1993,7 +1998,7 @@ export class PolicyEngine {
     } else if (deadline <= nowSec) {
       a.reject('permit', `${label}: signature deadline is already in the past`);
     } else if (deadline - nowSec > BigInt(lifetime)) {
-      a.reject('permit', `${label}: signature is valid for ${deadline - nowSec}s, more than ${policy.maxSignatureLifetimeSec === null ? 'the' : 'maxSignatureLifetimeSec'} ${lifetime}${policy.maxSignatureLifetimeSec === null ? 's allowed for a payee nobody listed' : ''}`);
+      a.reject('permit', `${label}: signature is valid for ${deadline - nowSec}s, more than maxSignatureLifetimeSec ${lifetime}s`);
     }
   }
 
