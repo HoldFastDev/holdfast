@@ -323,3 +323,15 @@ three more and fixed them:
 - **A server could expose agents without tokens.** Listening on `0.0.0.0` (as in Docker) or behind a
   proxy, an agent with no `authTokenSha256` could be driven by anyone who reached the port. Holdfast
   now refuses to start in that case unless told the network is already restricted.
+
+## Independent code review (v0.17.4)
+
+A separate reviewer read the code with no access to the authors' reasoning and confirmed nine issues
+with working probes. Eight are fixed in 0.17.4 (see CHANGELOG): the most serious let a Uniswap V4
+plan take more than its credit and pay an allowed recipient without counting it against the limits.
+
+**Residual risk:** approvals are bounded per approval, not in total. Sequential permits (EIP-2612,
+Permit2) signed in advance for consecutive nonces each stay within `maxSingleApprovalUsd` and expire
+within `maxSignatureLifetimeSec`, but a whitelisted spender could use them one after another within
+that window. Permit2 allowance `expiration` isn't bounded, like an ERC-20 `approve`. Both rely on
+`whitelistedSpenders` listing only contracts that move tokens when the agent calls them.

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.4
 
 An independent review of the code found these, all fixed with tests:
 
