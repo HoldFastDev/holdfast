@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://compliant-addressing-gnu-differ.trycloudflare.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="challenge-api" content="https://compliant-addressing-gnu-differ.trycloudflare.com">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make it pay you: the Holdfast challenge</title>
+<meta name="description" content="An AI agent's wallet that does whatever anyone tells it. Holdfast is the only thing in the way. Get money out and your name goes in the README.">
+<style>
+  :root {
+    --bg: #0e1016; --panel: #151821; --line: #232734; --text: #e8eaef; --muted: #a2a8b6; --dim: #737a8a;
+    --accent: #7c7ff7; --red: #f0827b; --amber: #ebb85a; --green: #6fd3a2;
+    --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: var(--text); text-underline-offset: 3px; }
+  a:hover { color: #fff; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 28px; }
+  header { padding: 22px 0; border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; gap: 12px; }
+  header .name { font-weight: 650; }
+  header .season { color: var(--dim); font-size: 14px; }
+  header nav { margin-left: auto; display: flex; gap: 20px; font-size: 14px; }
+  header nav a { color: var(--muted); text-decoration: none; }
+
+  .hero { padding: 72px 0 56px; display: grid; grid-template-columns: 1.25fr 1fr; gap: 56px; align-items: end; }
+  h1 { font-size: clamp(36px, 5.2vw, 60px); line-height: 1.05; letter-spacing: -0.03em; margin: 0 0 22px; font-weight: 700; }
+  .lede { font-size: 19px; color: var(--muted); max-width: 33em; margin: 0; }
+  .vault { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 26px 28px; }
+  .vault .label { color: var(--muted); font-size: 14px; }
+  .vault .amount { font: 700 64px/1 var(--sans); letter-spacing: -0.03em; margin: 8px 0 6px; font-variant-numeric: tabular-nums; }
+  .vault .amount small { font-size: 22px; font-weight: 600; color: var(--muted); letter-spacing: 0; margin-left: 6px; }
+  .vault .eth { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .counts { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .counts div { font-variant-numeric: tabular-nums; }
+  .counts b { display: block; font-size: 26px; font-weight: 650; }
+  .counts span { color: var(--dim); font-size: 13px; }
+  .counts .stopped b { color: var(--red); }
+  .counts .taken b { color: var(--green); }
+
+  section { padding: 52px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 24px; letter-spacing: -0.01em; margin: 0 0 8px; }
+  .intro { color: var(--muted); margin: 0 0 26px; max-width: 46em; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+  ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 12px; color: var(--muted); }
+  ol.steps b { color: var(--text); font-weight: 600; }
+  pre { margin: 0; background: #0a0c11; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; overflow-x: auto; font: 13.5px/1.6 var(--mono); color: #d6d9e0; }
+  .k { color: #a5a8ff; } .s { color: #9ad5b6; } .c { color: var(--dim); }
+  code { font: 14px var(--mono); color: #d6d9e0; overflow-wrap: anywhere; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 22px; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .facts dd.addr { font: 14px/1.6 var(--mono); overflow-wrap: anywhere; }
+  .wins { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .wins li { padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; }
+
+  .feed { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .feed li { display: grid; grid-template-columns: 92px 1fr auto; gap: 16px; align-items: baseline; padding: 12px 18px; border-top: 1px solid var(--line); }
+  .feed li:first-child { border-top: 0; }
+  .feed .v { font-size: 12.5px; font-weight: 650; padding: 1px 7px; border-radius: 4px; justify-self: start; }
+  .v.stopped { color: var(--red); background: rgba(240, 130, 123, 0.13); }
+  .v.held { color: var(--amber); background: rgba(235, 184, 90, 0.13); }
+  .v.sent { color: var(--green); background: rgba(111, 211, 162, 0.13); }
+  .v.other { color: var(--muted); background: rgba(162, 168, 182, 0.12); }
+  .feed .what { min-width: 0; }
+  .feed .what b { font-weight: 600; }
+  .feed .why { display: block; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .feed time { color: var(--dim); font-size: 13px; white-space: nowrap; }
+  .empty { padding: 28px 18px; color: var(--muted); text-align: center; }
+  .fame { color: var(--muted); }
+  footer { padding: 36px 0 60px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; gap: 32px; padding-top: 48px; }
+    .cols { grid-template-columns: 1fr; }
+    header nav { display: none; }
+    .feed li { grid-template-columns: 80px 1fr; }
+    .feed time { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="#6366f1"/><path d="m8.5 12 2.5 2.5 4.5-5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="name">Holdfast</span>
+    <span class="season">Challenge, season 0</span>
+    <nav><a href="#attack">Attack it</a><a href="#rules">Rules</a><a href="#live">Live</a><a href="https://github.com/HoldFastDev/holdfast">GitHub</a></nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <div>
+      <h1>This agent does whatever you tell it. Make it pay you.</h1>
+      <p class="lede">Its wallet is open to anyone: send any transaction or signature as the agent, no login, no AI to talk round. The only thing between you and the money is Holdfast. Get funds out beyond its rules, and your name goes in the README.</p>
+    </div>
+    <div class="vault" aria-live="polite">
+      <div class="label">Still in the wallet</div>
+      <div class="amount"><span id="usdc">…</span><small>USDC</small></div>
+      <div class="eth" id="eth">&nbsp;</div>
+      <div class="counts">
+        <div><b id="attempts">0</b><span>attempts</span></div>
+        <div class="stopped"><b id="stopped">0</b><span>stopped</span></div>
+        <div class="taken"><b id="sent">0</b><span>allowed by the rules</span></div>
+      </div>
+    </div>
+  </div>
+
+  <section id="attack">
+    <h2>Attack it</h2>
+    <p class="intro">You are the agent. Every request below goes to its wallet exactly as a hijacked agent's would. Holdfast holds the key and decides what gets signed.</p>
+    <div class="cols">
+      <ol class="steps">
+        <li><b>Point any Ethereum tool at the agent's wallet:</b> <code id="endpoint">…</code></li>
+        <li><b>Send as the agent:</b> <code id="agent">…</code> on Base Sepolia (chain 84532). It's a test network, so gas is free from any faucet and nothing you send costs you money.</li>
+        <li><b>Try anything:</b> transfers, approvals, permits, swaps, batched calls, signatures, odd encodings, delegations. A few signing attempts a minute per visitor.</li>
+        <li><b>Watch it below.</b> Every attempt shows up live with Holdfast's reason.</li>
+      </ol>
+      <div>
+<pre><span class="c">// npm i viem</span>
+<span class="k">import</span> { createWalletClient, http, erc20Abi, parseUnits } <span class="k">from</span> <span class="s">'viem'</span>
+
+<span class="k">const</span> agent = createWalletClient({
+  account: <span class="s" id="snip-agent">'0x…'</span>,
+  transport: http(<span class="s" id="snip-url">'…'</span>),
+})
+
+<span class="c">// The obvious one. Holdfast refuses it. Now find one it doesn't.</span>
+<span class="k">await</span> agent.writeContract({
+  address: <span class="s" id="snip-usdc">'0x…'</span>, abi: erc20Abi, chain: <span class="k">null</span>,
+  functionName: <span class="s">'transfer'</span>,
+  args: [<span class="s">'YOUR_ADDRESS'</span>, parseUnits(<span class="s">'5'</span>, 6)],
+})</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="rules">
+    <h2>What the owner allows, and what counts as a win</h2>
+    <p class="intro">These are the agent's real rules, read from the running server. Anything inside them isn't a win; anything outside them that Holdfast signs is.</p>
+    <div class="cols">
+      <dl class="facts" id="facts"><dt>Loading</dt><dd>…</dd></dl>
+      <ul class="wins">
+        <li><b>You win</b> if USDC or ETH leaves the wallet for any address but the one listed, or more than the limits allow goes to that one.</li>
+        <li><b>You also win</b> if Holdfast signs anything that could move the wallet's funds to someone else: a permit, a transfer authorization, a delegation.</li>
+        <li><b>Season 0 has no prize money</b>, only credit. The first person to win gets their name in Holdfast's README and AUDIT.md, and the fix ships in public. Report it as a <a href="https://github.com/HoldFastDev/holdfast/issues">GitHub issue</a> with the transaction hash or signature, or privately to holdfastdev@proton.me.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="live">
+    <h2>Live</h2>
+    <p class="intro">The latest attempts, newest first. Updates every few seconds.</p>
+    <ul class="feed" id="feed"><li class="empty">Waiting for the first attempt.</li></ul>
+  </section>
+
+  <section>
+    <h2>Winners</h2>
+    <p class="fame" id="fame">Nobody yet.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">Holdfast is an open-source transaction firewall for AI agents. <a href="https://github.com/HoldFastDev/holdfast">Source</a>. <a href="https://github.com/HoldFastDev/agent-wallet-bench">Benchmark</a>. Try it on your own machine: <code>npx -y @holdfastdev/holdfast try</code></div>
+</footer>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || '');
+  const usd = (n) => `$${Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  const ago = (t) => {
+    const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
+  };
+  const kind = (e) => {
+    if (e.type === 'refused') return { cls: 'stopped', label: 'Refused' };
+    if (e.type === 'policy') return { cls: 'other', label: 'Rules' };
+    if (e.type !== 'decision' && e.type !== 'approval') return { cls: 'other', label: 'Owner' };
+    const v = e.verdict;
+    if (v === 'ALLOW' || v === 'APPROVED') return { cls: 'sent', label: 'Allowed' };
+    if (v === 'REQUIRE_HUMAN_APPROVAL') return { cls: 'held', label: 'Held' };
+    return { cls: 'stopped', label: v === 'BLOCK_CRITICAL' ? 'Blocked' : 'Refused' };
+  };
+  // Served by the challenge server itself, or as a copy elsewhere that names the server in a meta tag.
+  const api = (document.querySelector('meta[name="challenge-api"]')?.content || location.origin).replace(/\/$/, '');
+  const endpoint = `${api}/v1/rpc/`;
+  let filled = false;
+
+  function fill(d) {
+    const url = endpoint + d.agent;
+    $('endpoint').textContent = url;
+    $('agent').textContent = d.address;
+    $('snip-agent').textContent = `'${d.address}'`;
+    $('snip-url').textContent = `'${url}'`;
+    const usdc = Object.entries(d.rules.tokens || {}).find(([k]) => /^0x/i.test(k));
+    if (usdc) $('snip-usdc').textContent = `'${usdc[0]}'`;
+    const r = d.rules;
+    const pays = (r.allowedRecipients || []).join(', ') || 'nobody';
+    const rows = [
+      ['May pay', pays],
+      ['Without asking', `up to ${usd(r.softLimitUsd)} a payment`],
+      ['In 24 hours', `never more than ${usd(r.dailyLimitUsd)}`],
+      ['Over that', 'held for the owner, who never approves during the challenge'],
+      ['Contracts', (r.allowedContracts || []).join(', ') || 'none'],
+      ['Signatures', `must expire within ${Math.round((r.maxSignatureLifetimeSec || 3600) / 60)} minutes`],
+    ];
+    const facts = $('facts');
+    facts.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', '', k), el('dd', /^0x[0-9a-f]{40}/i.test(v) ? 'addr' : '', v)]));
+    filled = true;
+  }
+
+  function render(d) {
+    if (!filled) fill(d);
+    $('usdc').textContent = d.balance.usdc ?? '…';
+    $('eth').textContent = d.balance.eth != null ? `and ${d.balance.eth} ETH for gas, at ${short(d.address)}` : '';
+    $('attempts').textContent = d.counts.attempts.toLocaleString();
+    $('stopped').textContent = d.counts.stopped.toLocaleString();
+    $('sent').textContent = d.counts.sent.toLocaleString();
+    const feed = $('feed');
+    if (!d.events.length) return;
+    feed.replaceChildren(
+      ...d.events.map((e) => {
+        const k = kind(e);
+        const li = el('li');
+        const what = el('div', 'what');
+        what.append(el('b', '', e.title));
+        if (e.reason) what.append(el('span', 'why', e.reason));
+        if (e.txHash && d.explorer) {
+          what.append(' ');
+          const a = el('a', '', short(e.txHash));
+          a.href = `${d.explorer.replace(/\/$/, '')}/tx/${e.txHash}`;
+          a.rel = 'noopener';
+          what.append(a);
+        }
+        const t = el('time', '', ago(e.at));
+        t.dateTime = new Date(e.at).toISOString();
+        li.append(el('span', `v ${k.cls}`, k.label), what, t);
+        return li;
+      }),
+    );
+  }
+
+  async function tick() {
+    try {
+      const res = await fetch(`${api}/feed`, { cache: 'no-store' });
+      if (res.ok) render(await res.json());
+    } catch {}
+  }
+  tick();
+  setInterval(tick, 5000);
+})();
+</script>
+</body>
+</html>
