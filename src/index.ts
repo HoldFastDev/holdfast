@@ -13,8 +13,9 @@ try {
   process.exit(1);
 }
 
-const server = serve({ fetch: runtime.app.fetch, port: config.port }, (info) => {
-  log.info('server.started', { port: info.port, endpoint: `http://localhost:${info.port}/v1/rpc/:agentId` });
+const server = serve({ fetch: runtime.app.fetch, port: config.port, hostname: config.host }, (info) => {
+  const shown = config.host === '0.0.0.0' || config.host === '::' ? 'localhost' : config.host.includes(':') ? `[${config.host}]` : config.host;
+  log.info('server.started', { host: config.host, port: info.port, endpoint: `http://${shown}:${info.port}/v1/rpc/:agentId` });
 });
 
 if (runtime.telegram) startTelegramPolling(runtime.telegram.bot);

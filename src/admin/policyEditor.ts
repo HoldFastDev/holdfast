@@ -13,16 +13,23 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { getAddress, isAddress } from 'viem';
 import { parsePolicyConfig, PolicyConfigError, type AgentPolicy, type PolicyConfig } from '../engine/config.js';
+import { lookalikeOf, trustedAddresses, type ThreatIntel } from '../engine/threats.js';
 import type { AuditLog } from '../store/auditLog.js';
 
 export const MAX_POLICY_BYTES = 512 * 1024;
 
-export type PolicyUpdateResult = { ok: true; version: string; changed: string[] } | { ok: false; status: 400 | 409 | 413; error: string };
+export type PolicyUpdateResult = { ok: true; version: string; changed: string[] } | { ok: false; status: 400 | 404 | 409 | 413; error: string };
 
 export interface PolicyEditor {
   read(): { document: string; version: string; file: string };
   update(document: string, version: string, actor: string): PolicyUpdateResult;
+  /**
+   * Adds one address to an agent's allowedRecipients (the dashboard's "Allow this payee"). Refused
+   * for known scam addresses and look-alikes of addresses the agent already trusts.
+   */
+  allowRecipient(agentId: string, address: string, actor: string): PolicyUpdateResult;
 }
 
 const versionOf = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -42,9 +49,9 @@ function rules(p: AgentPolicy): string {
   });
 }
 
-export function createPolicyEditor(opts: { path: string; live: PolicyConfig; audit: AuditLog | null }): PolicyEditor {
+export function createPolicyEditor(opts: { path: string; live: PolicyConfig; audit: AuditLog | null; threats?: ThreatIntel }): PolicyEditor {
   const live = opts.live as Map<string, AgentPolicy>;
-  return {
+  const editor: PolicyEditor = {
     read() {
       const document = readFileSync(opts.path, 'utf8');
       return { document, version: versionOf(document), file: basename(opts.path) };
@@ -94,5 +101,32 @@ export function createPolicyEditor(opts: { path: string; live: PolicyConfig; aud
       }
       return { ok: true, version: versionOf(document), changed };
     },
+
+    allowRecipient(agentId, address, actor) {
+      const policy = live.get(agentId);
+      if (!policy) return { ok: false, status: 404, error: 'unknown agent' };
+      if (!isAddress(address, { strict: false })) return { ok: false, status: 400, error: 'not an address' };
+      const key = address.toLowerCase();
+      if (/^0x0{40}$/.test(key)) return { ok: false, status: 400, error: 'the zero address burns whatever is sent to it' };
+      if (opts.threats?.denylist.has(key)) return { ok: false, status: 400, error: `${address} is a known scam address (${opts.threats.source}); it can't be allowed` };
+      const imitated = lookalikeOf(key, trustedAddresses(policy));
+      if (imitated) {
+        return { ok: false, status: 400, error: `${address} looks like ${getAddress(imitated)}, which this agent already trusts, but is a different address: address poisoning` };
+      }
+      const { document, version } = editor.read();
+      if (policy.allowedRecipients.has(key)) return { ok: true, version, changed: [] };
+      let doc: { agents?: Record<string, Record<string, unknown>> };
+      try {
+        doc = JSON.parse(document);
+      } catch {
+        return { ok: false, status: 400, error: 'the policy file is not valid JSON; fix it in the rules editor first' };
+      }
+      const raw = doc.agents?.[agentId];
+      if (!raw || typeof raw !== 'object') return { ok: false, status: 404, error: 'unknown agent' };
+      const listed = Array.isArray(raw.allowedRecipients) ? raw.allowedRecipients : [];
+      raw.allowedRecipients = [...listed, getAddress(address)];
+      return editor.update(`${JSON.stringify(doc, null, 2)}\n`, version, actor);
+    },
   };
+  return editor;
 }

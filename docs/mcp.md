@@ -6,8 +6,8 @@ not a key: the key stays in Holdfast, and so does the decision about what gets s
 
 ## Before you start
 
-1. Holdfast is running and the agent has an entry in `config/policies.json` with a
-   firewall-held key (`signer`). See the [README](../README.md#quick-start).
+1. Holdfast is running for the agent: `npx -y @holdfastdev/holdfast init`, then `start`. See the
+   [README](../README.md#quick-start).
 2. The MCP server is on npm as `@holdfastdev/holdfast`, so `npx -y @holdfastdev/holdfast` runs it
    with nothing else to install. From a checkout, `npm run build` and `node dist/mcp/stdio.js` work too.
 
@@ -15,11 +15,8 @@ The server reads two environment variables:
 
 | Variable | |
 | --- | --- |
-| `HOLDFAST_URL` | The agent's endpoint, e.g. `http://localhost:8787/v1/rpc/treasury-bot`. Required. |
+| `HOLDFAST_URL` | The agent's endpoint, e.g. `http://127.0.0.1:8787/v1/rpc/my-agent`. Required. |
 | `HOLDFAST_TOKEN` | The agent's bearer token, if its policy sets `authTokenSha256`. It is sent only to `HOLDFAST_URL`, as the `Authorization` header, and never shown to the model. |
-
-Use the full path to `stdio.js` in the examples below. On Windows that looks like
-`C:\\Users\\you\\holdfast\\dist\\mcp\\stdio.js` inside JSON (backslashes doubled).
 
 ## Claude Code
 
@@ -31,11 +28,11 @@ PowerShell), run `npm run build`, then start `claude` in the project folder and 
 For your own agent:
 
 ```bash
-claude mcp add --env HOLDFAST_URL=http://localhost:8787/v1/rpc/treasury-bot --transport stdio holdfast \
+claude mcp add --env HOLDFAST_URL=http://127.0.0.1:8787/v1/rpc/my-agent --transport stdio holdfast \
   -- npx -y @holdfastdev/holdfast
 ```
 
-Add `--env HOLDFAST_TOKEN=…` if the agent has a token, and `--scope project` to share the setup
+`holdfast init` gives every agent a token: pass it as `--env HOLDFAST_TOKEN=…`. Add `--scope project` to share the setup
 through `.mcp.json`. In a shared file, reference the token as `${HOLDFAST_TOKEN}` instead of
 writing it in.
 
@@ -51,7 +48,7 @@ Clients configured with an `mcpServers` JSON file (Cursor's `.cursor/mcp.json`, 
       "command": "npx",
       "args": ["-y", "@holdfastdev/holdfast"],
       "env": {
-        "HOLDFAST_URL": "http://localhost:8787/v1/rpc/treasury-bot",
+        "HOLDFAST_URL": "http://127.0.0.1:8787/v1/rpc/my-agent",
         "HOLDFAST_TOKEN": "…"
       }
     }

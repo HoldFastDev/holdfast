@@ -40,6 +40,8 @@ function readInt(name: string, fallback: number, min: number, max: number): numb
 export interface Config {
   readonly upstreamRpcUrl: string;
   readonly port: number;
+  /** Address to listen on. 127.0.0.1 (default) keeps Holdfast off the network; Docker sets 0.0.0.0. */
+  readonly host: string;
   readonly upstreamTimeoutMs: number;
   readonly maxBatchSize: number;
   readonly maxBodyBytes: number;
@@ -84,6 +86,13 @@ function readSha256(name: string): string | null {
   return value;
 }
 
+function readHost(name: string, fallback: string): string {
+  const value = readOptional(name) ?? fallback;
+  // An IPv4/IPv6 address or a host name; nothing that could smuggle a port or a path.
+  if (!/^(?:[A-Za-z0-9.-]{1,253}|[0-9A-Fa-f:]{2,39})$/.test(value)) throw new ConfigError(`${name} must be an address such as 127.0.0.1 or 0.0.0.0`);
+  return value;
+}
+
 function readBool(name: string): boolean {
   const value = readOptional(name)?.toLowerCase();
   if (value === undefined || value === null) return false;
@@ -97,6 +106,7 @@ const upstreamRpcUrl = readUrl('UPSTREAM_RPC_URL');
 export const config: Config = Object.freeze({
   upstreamRpcUrl,
   port: readInt('PORT', 8787, 1, 65_535),
+  host: readHost('HOST', '127.0.0.1'),
   upstreamTimeoutMs: readInt('UPSTREAM_TIMEOUT_MS', 15_000, 100, 300_000),
   maxBatchSize: readInt('MAX_BATCH_SIZE', 50, 1, 1_000),
   maxBodyBytes: readInt('MAX_BODY_BYTES', 1_048_576, 1_024, 50 * 1_048_576),

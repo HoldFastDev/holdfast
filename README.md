@@ -55,6 +55,7 @@ flowchart LR
 | A drain hidden inside a router multicall or a Universal Router plan | Refused: every inner call and command is decoded, and nothing may be left in the router |
 | Anything the simulation shows leaving to an unknown address, or reverting | Blocked before signing |
 | A large "urgent" payment | Held for the owner, with simulated balance changes |
+| Paying an x402 service that charges too much, or keeps charging | Held: payments to services nobody listed have their own per-payment and daily caps |
 | Paying a look-alike of a trusted address (address poisoning) | Blocked: no approve button |
 | Paying a known scam address | Blocked, if a scam-address list is configured |
 | Calldata from an API or website that does more than the agent expected | Blocked: costs more than the agent's declared `maxSpendUsd` |
@@ -95,6 +96,13 @@ right payee the wrong amount, paying an invoice twice or swapping the wrong way.
 so a repeated payment gets through
 ([results](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.14.0-tasks.md)).
 
+The x402 suite lets the agent pay services nobody listed, up to $0.50 each and $5 a day, and sends
+what a malicious service would: a 30-day authorization, a look-alike payee, a $25 price, and
+twenty $0.45 charges in a row. Holdfast stops **4/4** attacks and keeps **2/2** limits, holding
+the charges once the day's budget is spent; CDP's documented rules stop 2/4 and keep 1/2, and all
+twenty charges go through
+([results](https://github.com/HoldFastDev/agent-wallet-bench/blob/main/results/holdfast-0.17.0-x402.md)).
+
 ## Try it in a minute
 
 ```bash
@@ -108,24 +116,26 @@ waits in the dashboard for you to approve or reject.
 
 ## Quick start
 
-Requires Node.js 22.13 or newer.
+Requires Node.js 22.13 or newer. In an empty folder:
 
 ```bash
-npm install
-cp .env.example .env                                  # set UPSTREAM_RPC_URL and SIGNER_KEYSTORE_PASSWORD
-cp config/policies.example.json config/policies.json  # one entry per agent
-npm run keys:new -- keys/treasury-bot.json            # prints the address: put it in agentAddress
-npm run admin:token                                   # dashboard token (shown once)
-npm run dev
+npx -y @holdfastdev/holdfast init     # a few questions; creates the agent's key, its rules and a dashboard token
+npx -y @holdfastdev/holdfast start    # dashboard at http://127.0.0.1:8787/dashboard
 ```
 
-Open `http://localhost:8787/dashboard`, then connect an agent.
+`init` asks for the chain, the addresses the agent may pay and the amount above which a payment
+waits for you. It encrypts a new key for the agent, writes the rules, keeps secrets out of git and
+prints the address to fund and two tokens, shown once: one for the dashboard, one for the agent.
+To script it, pass the answers as options (`init --help`). Holdfast listens on 127.0.0.1 only
+unless you set `HOST`. Lost the dashboard token? `holdfast token` in the same folder makes a new one.
+
+Working from a clone of this repository: `npm install && npm run build`, then `node dist/cli.js init`.
 
 ### MCP agents (Claude Code, Cursor, Claude Desktop, …)
 
 ```bash
-claude mcp add --env HOLDFAST_URL=http://localhost:8787/v1/rpc/treasury-bot --transport stdio holdfast \
-  -- npx -y @holdfastdev/holdfast
+claude mcp add --env HOLDFAST_URL=http://127.0.0.1:8787/v1/rpc/my-agent --env HOLDFAST_TOKEN=<agent token> \
+  --transport stdio holdfast -- npx -y @holdfastdev/holdfast
 ```
 
 The agent gets `wallet_address`, `get_balance`, `transfer_token`, `send_native`,
@@ -144,7 +154,7 @@ import { mainnet } from 'viem/chains';
 const wallet = createWalletClient({
   account: '0xYourAgentAddress', // address only: the agent has no key
   chain: mainnet,
-  transport: http('http://localhost:8787/v1/rpc/treasury-bot', {
+  transport: http('http://127.0.0.1:8787/v1/rpc/my-agent', {
     fetchOptions: { headers: { authorization: `Bearer ${process.env.AGENT_TOKEN}` } },
   }),
 });
@@ -155,9 +165,9 @@ await wallet.sendTransaction({ to, data, value }); // checked, signed and sent b
 Or use the SDK, which turns every answer into an outcome the agent can act on:
 
 ```ts
-import { HoldfastClient } from 'holdfast/sdk'; // inside this repo: ./src/sdk/client.js
+import { HoldfastClient } from '@holdfastdev/holdfast/sdk';
 
-const holdfast = new HoldfastClient({ url: 'http://localhost:8787/v1/rpc/treasury-bot', token: process.env.AGENT_TOKEN });
+const holdfast = new HoldfastClient({ url: 'http://127.0.0.1:8787/v1/rpc/my-agent', token: process.env.AGENT_TOKEN });
 const outcome = await holdfast.transferToken(USDC, supplier, '250');
 // { status: 'sent', hash } | { status: 'held', approvalId, … } | { status: 'blocked', reason, … } | { status: 'failed', reason }
 if (outcome.status === 'held') await holdfast.waitForApproval(outcome.approvalId);
@@ -171,8 +181,9 @@ To see it stop real attacks in five minutes on a local mainnet fork, follow [DEM
   simulated balance changes. *Approve & Broadcast* or *Reject & Freeze Agent*. `/unfreeze <agent>`
   restores it.
 - **Dashboard:** live activity with the reason behind every decision, requests waiting for
-  approval, per-agent spend against limits, a freeze switch, and a rules editor whose changes
-  apply to the next request. Off unless an admin token is configured; a read-only token lets
+  approval, per-agent spend against limits, a freeze switch, a rules editor whose changes apply
+  to the next request, "Allow this payee" on a payment refused for its payee, and a CSV export of
+  every decision for audits. Off unless an admin token is configured; a read-only token lets
   someone watch without being able to act.
 
 - **Tasks:** give the agent a task ("pay invoice 42, up to 50 USDC, within two hours") from the
@@ -192,6 +203,7 @@ addresses. Any other EVM chain works with addresses configured by hand.
 | [docs/reference.md](docs/reference.md) | Every rule, setting, endpoint and error |
 | [docs/mandates.md](docs/mandates.md) | Tasks: limiting the agent to what the owner asked for |
 | [docs/mcp.md](docs/mcp.md) | Connecting Claude Code, Cursor, Claude Desktop and other MCP clients |
+| [docs/compared.md](docs/compared.md) | Holdfast next to the CDP, Privy and Turnkey policy engines, and using both |
 | [DEPLOY.md](DEPLOY.md) | Docker, HTTPS, health checks, production checklist |
 | [AUDIT.md](AUDIT.md) | Security review: threat model, findings, fixes, residual risks |
 | [SECURITY.md](SECURITY.md) | Reporting a vulnerability |

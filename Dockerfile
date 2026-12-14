@@ -10,6 +10,7 @@ RUN npm run build && npm prune --omit=dev
 FROM node:24-slim
 ENV NODE_ENV=production \
     PORT=8787 \
+    HOST=0.0.0.0 \
     DATABASE_PATH=/app/data/firewall.db \
     POLICY_CONFIG_PATH=/app/config/policies.json
 WORKDIR /app

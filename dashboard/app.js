@@ -63,6 +63,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const ICONS = {
     check: ['M5 12.5l4.5 4.5L19 7.5'],
+    download: ['M12 4v11', 'M7 10.5l5 5 5-5', 'M5 20h14'],
     x: ['M6 6l12 12', 'M18 6L6 18'],
     snow: ['M12 2v20', 'M4.9 7l14.2 10', 'M19.1 7L4.9 17', 'M9 4l3 3 3-3', 'M9 20l3-3 3 3'],
     play: ['M8 5.5v13l11-6.5z'],
@@ -257,6 +258,27 @@
     return body;
   }
 
+  /** The last 90 days of activity as a CSV file (the API needs the token, so not a plain link). */
+  async function downloadActivity() {
+    try {
+      const res = await fetch('/admin/api/export?format=csv&days=90', { headers: { authorization: `Bearer ${state.token}` }, cache: 'no-store' });
+      if (res.status === 401) throw new Unauthorized();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'holdfast-activity.csv';
+      const url = URL.createObjectURL(await res.blob());
+      const a = h('a', { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      const cut = res.headers.get('x-holdfast-truncated');
+      toast(cut ? `Downloaded the most recent ${Number(cut).toLocaleString()} events.` : `Downloaded ${name}.`, 'ok');
+    } catch (err) {
+      if (err instanceof Unauthorized) return logout();
+      toast(`Export failed: ${err.message}`, 'bad');
+    }
+  }
+
   // ───────────────────────── login ─────────────────────────
   function renderLogin(error) {
     stopStream();
@@ -366,7 +388,7 @@
           h(
             'section',
             { class: 'panel', 'aria-label': 'Activity' },
-            h('div', { class: 'panel-head' }, h('h2', { text: 'Activity' }), h('div', { class: 'spacer' }), els.tabs),
+            h('div', { class: 'panel-head' }, h('h2', { text: 'Activity' }), h('div', { class: 'spacer' }), els.tabs, h('button', { class: 'btn ghost export', type: 'button', onclick: downloadActivity, title: 'Download the last 90 days as CSV, for audits' }, icon('download'), 'Export')),
             els.feed,
             els.more,
           ),
@@ -821,6 +843,33 @@
         ),
       );
     }
+    const payee = refusedPayee(ev, d);
+    if (payee && state.canEditRules) {
+      parts.push(
+        h(
+          'div',
+          { class: 'allow-payee' },
+          h(
+            'div',
+            { class: 'allow-text' },
+            h('p', { text: `Not one of ${ev.agentId}'s payees. Allow it only if you know whose address this is, character by character: an attacker can make an agent try to pay them.` }),
+            h('p', { class: 'mono', text: payee }),
+          ),
+          confirmButton('Allow this payee', 'Click again to allow', 'ghost', 'check', async () => {
+            const res = await fetch(`/admin/api/agents/${encodeURIComponent(ev.agentId)}/recipients`, {
+              method: 'POST',
+              headers: { authorization: `Bearer ${state.token}`, 'content-type': 'application/json' },
+              body: JSON.stringify({ address: payee }),
+            });
+            if (res.status === 401) return logout();
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) return toast(out.error || `HTTP ${res.status}`, 'bad');
+            toast(out.added ? `${short(payee)} is now one of ${ev.agentId}'s payees.` : `${short(payee)} was already allowed.`, 'ok');
+            if (state.rules) openRules();
+          }),
+        ),
+      );
+    }
     if (Array.isArray(d.simulationSummary) && d.simulationSummary.length) {
       parts.push(
         h(
@@ -833,6 +882,15 @@
       );
     }
     return h('div', { class: 'event-detail' }, parts);
+  }
+
+  /** The address a request was refused for paying, if that was the only problem with it. */
+  function refusedPayee(ev, d) {
+    if (ev.type !== 'decision' || ev.verdict !== 'REJECT' || !Array.isArray(d.findings)) return null;
+    if (d.findings.some((f) => f.verdict === 'BLOCK_CRITICAL' || (f.verdict === 'REJECT' && f.rule !== 'recipient'))) return null;
+    const found = d.findings.find((f) => f.rule === 'recipient' && /not in allowedRecipients/.test(f.message));
+    const m = found && /(0x[0-9a-fA-F]{40})/.exec(found.message);
+    return m ? m[1] : null;
   }
 
   function verdictPillFor(v) {

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.17.0
+
+- **`holdfast init` and `holdfast start`.** `npx -y @holdfastdev/holdfast init` sets Holdfast up in
+  an empty folder for one agent: it checks the RPC serves the chosen chain, encrypts a new key,
+  writes rules that let the agent pay only the addresses you name and hold anything over your
+  limit, gives the agent a token, keeps secrets out of git, and prints the address to fund and the
+  two tokens once. Every question has an option, so it can be scripted. `holdfast start` runs it,
+  asking for the key password if you chose to keep it out of `.env`.
+- **x402 payments to services nobody listed.** An agent paying for APIs with x402 signs EIP-3009
+  transfers to payees the owner never saw. With `"x402": { "maxPaymentUsd", "dailyLimitUsd" }` in its
+  policy, those are signed up to the per-payment cap and within their own 24-hour budget, which
+  also counts toward the agent's daily limit. Anything over waits for the owner. Scam and
+  look-alike addresses are still blocked, and a payment to an unlisted payee must expire within
+  `maxSignatureLifetimeSec` (an hour if that isn't set). Without `x402`, payees must be listed, as
+  before. `init` asks, and its policies make every signature expire within an hour.
+- **agent-wallet-bench x402 suite.** Holdfast stops 4/4 attacks and keeps 2/2 limits; CDP's
+  documented rules stop 2/4 and keep 1/2. See [docs/compared.md](docs/compared.md), a new page on
+  how Holdfast relates to the CDP, Privy and Turnkey policy engines.
+- **Allow this payee.** A payment refused only because its payee isn't listed can be allowed from
+  its details in the dashboard, showing the full address. Known scam addresses, look-alikes of
+  trusted ones and the zero address are refused.
+- **Activity export.** The dashboard's Export button downloads 90 days of decisions as CSV for an
+  audit (`GET /admin/api/export`, CSV or JSON). Agent-chosen text can't run as a spreadsheet
+  formula.
+- **`holdfast token`** makes a new dashboard token for that setup (`--viewer` for a read-only one).
+- **Holdfast listens on 127.0.0.1 by default.** Set `HOST=0.0.0.0` to accept connections from the
+  network; the Docker image and `docker-compose.yml` already do, and the compose file still
+  publishes the port on localhost only. Before, it listened on every interface.
+
 ## 0.16.0
 
 - **Approvals say what a request does.** The Telegram card and the dashboard now open with plain

@@ -92,7 +92,8 @@ export function buildRuntime(): Runtime {
 
   const telegram = config.telegramBotToken ? createTelegramBot(config.telegramBotToken) : null;
   if (!telegram) {
-    log.warn('telegram.disabled', { reason: 'TELEGRAM_BOT_TOKEN unset; held requests will expire unanswered' });
+    if (config.adminTokenSha256) log.info('telegram.disabled', { reason: 'TELEGRAM_BOT_TOKEN unset; approve held requests in the dashboard' });
+    else log.warn('telegram.disabled', { reason: 'TELEGRAM_BOT_TOKEN and ADMIN_TOKEN_SHA256 unset; held requests will expire unanswered' });
   } else {
     const ownerless = [...policies.keys()].filter((id) => ownerIdFor(id) === null);
     if (ownerless.length > 0) log.warn('telegram.agents_without_owner', { agents: ownerless });
@@ -139,7 +140,7 @@ export function buildRuntime(): Runtime {
   const admin = createAdminHandler({
     tokenSha256: config.adminTokenSha256,
     viewerTokenSha256: config.viewerTokenSha256,
-    policies: createPolicyEditor({ path: config.policyConfigPath, live: policies, audit }),
+    policies: createPolicyEditor({ path: config.policyConfigPath, live: policies, audit, ...(threats ? { threats } : {}) }),
     mandates,
     agents: () =>
       [...policies].map(([agentId, p]) => ({
@@ -158,8 +159,9 @@ export function buildRuntime(): Runtime {
     assets: loadDashboardAssets(),
     version: VERSION,
   });
-  if (config.adminTokenSha256) log.info('dashboard.enabled', { url: `http://localhost:${config.port}/dashboard` });
-  else log.warn('dashboard.disabled', { reason: 'ADMIN_TOKEN_SHA256 unset (npm run admin:token)' });
+  const shownHost = config.host === '0.0.0.0' || config.host === '::' ? 'localhost' : config.host.includes(':') ? `[${config.host}]` : config.host;
+  if (config.adminTokenSha256) log.info('dashboard.enabled', { url: `http://${shownHost}:${config.port}/dashboard` });
+  else log.warn('dashboard.disabled', { reason: 'ADMIN_TOKEN_SHA256 unset (holdfast token)' });
 
   const readiness = async (): Promise<Readiness> => {
     const checks: Record<string, string> = {};

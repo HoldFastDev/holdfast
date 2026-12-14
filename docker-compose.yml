@@ -6,6 +6,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      # Inside the container; the port mapping below still keeps it on localhost.
+      HOST: 0.0.0.0
       DATABASE_PATH: /app/data/firewall.db
       POLICY_CONFIG_PATH: /app/config/policies.json
     ports:

@@ -242,7 +242,7 @@ export async function main(args: string[]): Promise<void> {
     else if (answer?.status === 'rejected') out(`${MARK.blocked}  You rejected it: nothing was sent, and the agent is frozen until you unfreeze it.`);
     else if (answer) out(`The approval ended: ${answer.status}.`);
     out();
-    out(`Next: run it for real with your own agent. ${dim('https://github.com/HoldFastDev/holdfast#quick-start')}`);
+    out(`Next: set it up for your own agent, in an empty folder: ${bold('npx -y @holdfastdev/holdfast init')}`);
     out(dim('The dashboard stays up until you press Ctrl+C.'));
   }
 }

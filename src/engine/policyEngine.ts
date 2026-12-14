@@ -230,6 +230,9 @@ interface CallContext {
   literalSentinels?: boolean;
 }
 
+/** Longest an x402 payment to an unlisted payee may stay valid when the policy sets no lifetime. */
+const X402_MAX_LIFETIME_SEC = 3600;
+
 class Analysis {
   readonly findings: Finding[] = [];
   readonly outflows: Outflow[] = [];
@@ -242,6 +245,8 @@ class Analysis {
   /** Tokens a swap left in the router; must be swept/unwrapped in the same multicall. */
   readonly routerHeld = new Set<AddressKey>();
   decodedSwap = false;
+  /** A signed payment (EIP-3009) to a payee not in allowedRecipients, allowed only within the x402 limits. */
+  unlistedPayee: AddressKey | null = null;
   /** Worst-case gas fee included in the outflows, micro-USD (for readable messages). */
   feeMicro = 0n;
 
@@ -404,6 +409,9 @@ export class PolicyEngine {
       if (a.rejected || a.blocked || a.outflows.length === 0) return this.settleMandate(await this.finish(a, req.agentId, null), match);
       const usd = this.valueOutflows(a, policy);
       if (a.needsReview || usd === null) return this.settleMandate(await this.finish(a, req.agentId, usd), match);
+      if (a.unlistedPayee !== null && (await this.overX402Limits(a, req.agentId, policy, usd))) {
+        return this.settleMandate(await this.finish(a, req.agentId, usd), match);
+      }
       return this.settleMandate(await this.applyLimits(a, req.agentId, policy, usd, null, null, match !== null), match);
     }
 
@@ -478,6 +486,28 @@ export class PolicyEngine {
       );
     }
     return this.finish(a, req.agentId, txUsd, reservation.totalUsd, sim);
+  }
+
+  /**
+   * x402 limits for a signed payment to an unlisted payee: each payment at most maxPaymentUsd, and
+   * at most x402.dailyLimitUsd of them in 24 hours (its own ledger, on top of the agent's daily
+   * limit). Over either, the payment waits for the owner. Returns true if it was held.
+   */
+  private async overX402Limits(a: Analysis, agentId: string, policy: AgentPolicy, usd: bigint): Promise<boolean> {
+    const limits = policy.x402;
+    const payee = a.unlistedPayee;
+    if (limits === null || payee === null) return false;
+    if (usd > limits.maxPaymentUsd) {
+      a.review('x402', `signed payment of ${money(usd)} to ${show(payee)}, a payee not in allowedRecipients, is over the x402 limit of ${money(limits.maxPaymentUsd)} per payment`);
+      return true;
+    }
+    // '#' never appears in an agent id, so this ledger can't collide with an agent's own.
+    const reservation = await this.store.reserve(`${agentId}#x402`, { id: randomUUID(), usd, at: this.now() }, limits.dailyLimitUsd, SPEND_WINDOW_MS);
+    if (!reservation.accepted) {
+      a.review('x402', `signed payments to unlisted payees would reach ${money(reservation.totalUsd + usd)} in 24 hours, over the x402 daily limit of ${money(limits.dailyLimitUsd)}`);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -1771,14 +1801,21 @@ export class PolicyEngine {
     // EIP-3009 (USDC & co): a signature that moves funds by itself, no transaction needed.
     if (/^(Transfer|Receive)WithAuthorization$/.test(primaryType)) {
       const to = asAddress(message.to);
-      if (to === null || (to !== addressKey(req.from) && !policy.allowedRecipients.has(to))) {
+      const listed = to !== null && (to === addressKey(req.from) || policy.allowedRecipients.has(to));
+      // x402: paying a service that isn't listed is allowed only within the agent's x402 limits.
+      // ReceiveWithAuthorization is left out: only a contract call by the payee can redeem it.
+      const x402 = to !== null && policy.x402 !== null && primaryType === 'TransferWithAuthorization';
+      if (to === null || (!listed && !x402)) {
         return a.reject('recipient', `EIP-3009 ${primaryType}: recipient ${String(message.to)} is not in allowedRecipients`);
       }
+      if (!listed) a.unlistedPayee = to;
       const from = asAddress(message.from);
       if (from !== addressKey(req.from)) return a.reject('typedData', `EIP-3009 ${primaryType}: from must be the agent wallet`);
       const value = asUint(message.value);
       if (value === null) return a.reject('typedData', `EIP-3009 ${primaryType}: value is not a valid amount`);
-      this.checkSignatureLifetime(policy, message.validBefore, `EIP-3009 ${primaryType}`, a);
+      // A payment to a payee nobody listed must expire within an hour even if the policy sets no
+      // lifetime: an authorization that lasts can be redeemed long after the service is gone.
+      this.checkSignatureLifetime(policy, message.validBefore, `EIP-3009 ${primaryType}`, a, listed ? null : X402_MAX_LIFETIME_SEC);
       // A signed payment (x402 and similar): valued and counted against the same limits as a transfer.
       if (to !== addressKey(req.from)) {
         a.outflows.push({ asset: verifyingContract, amount: value, label: `EIP-3009 ${primaryType}` });
@@ -1946,8 +1983,8 @@ export class PolicyEngine {
   // ─────────────── shared checks ───────────────
 
   /** Optional per-agent cap on how long a signature stays usable. */
-  private checkSignatureLifetime(policy: AgentPolicy, deadlineArg: unknown, label: string, a: Analysis): void {
-    const lifetime = policy.maxSignatureLifetimeSec;
+  private checkSignatureLifetime(policy: AgentPolicy, deadlineArg: unknown, label: string, a: Analysis, fallbackSec: number | null = null): void {
+    const lifetime = policy.maxSignatureLifetimeSec ?? fallbackSec;
     if (lifetime === null) return;
     const deadline = asUint(deadlineArg);
     const nowSec = BigInt(Math.floor(this.now() / 1000));
@@ -1956,7 +1993,7 @@ export class PolicyEngine {
     } else if (deadline <= nowSec) {
       a.reject('permit', `${label}: signature deadline is already in the past`);
     } else if (deadline - nowSec > BigInt(lifetime)) {
-      a.reject('permit', `${label}: signature is valid for ${deadline - nowSec}s, more than maxSignatureLifetimeSec ${lifetime}`);
+      a.reject('permit', `${label}: signature is valid for ${deadline - nowSec}s, more than ${policy.maxSignatureLifetimeSec === null ? 'the' : 'maxSignatureLifetimeSec'} ${lifetime}${policy.maxSignatureLifetimeSec === null ? 's allowed for a payee nobody listed' : ''}`);
     }
   }
 

@@ -149,6 +149,16 @@ export class AuditLog implements AuditSink {
     return rows.map(toEvent);
   }
 
+  /** Events since `sinceMs`, oldest first; past `max`, the most recent `max` (for exports). */
+  since(sinceMs: number, options: { agentId?: string; max?: number } = {}): AuditEvent[] {
+    const args: (string | number)[] = [sinceMs];
+    const agentClause = options.agentId === undefined ? '' : 'AND agent_id = ?';
+    if (options.agentId !== undefined) args.push(options.agentId);
+    args.push(options.max ?? 100_000);
+    const rows = this.db.prepare(`SELECT * FROM events WHERE at >= ? ${agentClause} ORDER BY id DESC LIMIT ?`).all(...args) as Record<string, unknown>[];
+    return rows.reverse().map(toEvent);
+  }
+
   stats(sinceMs: number, agentId?: string): AuditStats {
     const args: (string | number)[] = [sinceMs];
     const agentClause = agentId === undefined ? '' : 'AND agent_id = ?';

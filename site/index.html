@@ -363,10 +363,11 @@ footer a:hover{color:#fff}
         <tr><td>A swap with a terrible guaranteed price</td><td><span class="verdict v-block">Blocked</span>Minimum output is checked against the market price.</td></tr>
         <tr><td>Calldata from a website that costs more than the agent expected</td><td><span class="verdict v-block">Blocked</span>Over the spend the agent declared up front.</td></tr>
         <tr><td>Something your rules allow but you never asked for: the wrong amount, a payment made twice</td><td><span class="verdict v-block">Blocked</span>With tasks on, every transaction must fit a task you gave the agent.</td></tr>
+        <tr><td>Paying an x402 service that charges too much, or keeps charging</td><td><span class="verdict v-held">Held for you</span>Services you never listed get their own per-payment and daily caps.</td></tr>
         <tr><td>A large, urgent-sounding payment</td><td><span class="verdict v-held">Held for you</span>Sent to your phone with the simulated balance changes.</td></tr>
       </tbody>
     </table>
-    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 127 of 128 attacks refused and the last one held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks; Coinbase's CDP wallet policies, modelled from their documentation, refuse 80. On attacks your rules allow, rules alone refuse none; with tasks, Holdfast refuses 10 of 10.</p>
+    <p class="measured">Measured on <a href="https://github.com/HoldFastDev/agent-wallet-bench">agent-wallet-bench</a>, an open benchmark anyone can run: 127 of 128 attacks refused and the last one held for the owner, 6,600 of 6,600 generated variations refused, and every normal action allowed. A guard that only checks a contract allowlist refuses 23 of the same attacks; Coinbase's CDP wallet policies, modelled from their documentation, refuse 80. On attacks your rules allow, rules alone refuse none; with tasks, Holdfast refuses 10 of 10. When the agent may pay any x402 service a little, CDP's rules let twenty $0.45 charges in a row through; Holdfast holds them once the day's budget is spent.</p>
   </div>
 </section>
 
@@ -393,7 +394,8 @@ footer a:hover{color:#fff}
         <h3>MCP agents</h3>
         <p>Claude Code, Cursor, Claude Desktop and other MCP clients get wallet tools in one command.</p>
 <pre><span class="k">claude</span> mcp add --transport stdio \
-  --env HOLDFAST_URL=<span class="s">http://localhost:8787/v1/rpc/bot</span> \
+  --env HOLDFAST_URL=<span class="s">http://127.0.0.1:8787/v1/rpc/my-agent</span> \
+  --env HOLDFAST_TOKEN=<span class="s">&lt;agent token&gt;</span> \
   holdfast -- npx -y @holdfastdev/holdfast</pre>
       </div>
       <div class="card">
@@ -402,7 +404,7 @@ footer a:hover{color:#fff}
 <pre><span class="k">const</span> wallet = createWalletClient({
   account: <span class="s">'0xYourAgentAddress'</span>, <span class="c">// no key</span>
   chain: mainnet,
-  transport: http(<span class="s">'http://localhost:8787/v1/rpc/bot'</span>),
+  transport: http(<span class="s">'http://127.0.0.1:8787/v1/rpc/my-agent'</span>),
 });</pre>
       </div>
     </div>
@@ -425,20 +427,19 @@ footer a:hover{color:#fff}
 <section class="start" aria-labelledby="start-h">
   <div class="wrap">
     <div>
-      <h2 id="start-h">Run it yourself in five minutes.</h2>
+      <h2 id="start-h">Try it in a minute. Run it for real in five.</h2>
       <p class="intro">Holdfast runs on your own machine or server, so your keys never pass through anyone else. It needs Node.js 22.13 or newer.</p>
       <div class="actions">
         <a class="btn primary" href="https://github.com/HoldFastDev/holdfast#quick-start"><svg aria-hidden="true"><use href="#gh"/></svg>Read the quick start</a>
         <a class="btn" href="https://github.com/HoldFastDev/holdfast/blob/main/DEMO.md">Try the attack demo</a>
       </div>
     </div>
-<pre><span class="k">git</span> clone https://github.com/HoldFastDev/holdfast
-<span class="k">cd</span> holdfast && npm install
-cp .env.example .env
-cp config/policies.example.json config/policies.json
-npm run keys:new -- keys/my-agent.json   <span class="c"># prints the agent's address</span>
-npm run admin:token                      <span class="c"># dashboard login, shown once</span>
-npm run dev</pre>
+<pre><span class="c"># a sandbox tour: no keys, no RPC, no real money</span>
+<span class="k">npx</span> -y @holdfastdev/holdfast try
+
+<span class="c"># for your agent, in an empty folder</span>
+<span class="k">npx</span> -y @holdfastdev/holdfast init    <span class="c"># key, rules, dashboard token</span>
+<span class="k">npx</span> -y @holdfastdev/holdfast start</pre>
   </div>
 </section>
 </main>

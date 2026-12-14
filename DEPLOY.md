@@ -3,16 +3,15 @@
 ## 1. On your own machine (with the dashboard)
 
 ```bash
-npm install
-cp .env.example .env            # set UPSTREAM_RPC_URL, Telegram, etc.
-npm run admin:token             # prints your dashboard token once and saves its hash to .env
-npm run dev
+npx -y @holdfastdev/holdfast init     # key, rules, dashboard token; secrets kept out of git
+npx -y @holdfastdev/holdfast start
 ```
 
-Open **http://localhost:8787/dashboard** and paste the token. Keep it in a password manager: only
-its SHA-256 is stored, so it can't be recovered. Lost it? `npm run admin:token -- --rotate`.
+Open **http://127.0.0.1:8787/dashboard** and paste the dashboard token `init` printed. Keep it in a
+password manager: only its SHA-256 is stored, so it can't be recovered. Lost it? Run
+`npx -y @holdfastdev/holdfast token` in the same folder for a new one, then restart.
 
-State lives in `data/firewall.db` (SQLite, built into Node 22.13+). It holds each agent's rolling
+State lives in SQLite (built into Node 22.13+), in `data/holdfast.db`. It holds each agent's rolling
 24-hour spend, which agents are frozen, the audit trail and approval history. All of it survives a
 restart:
 

@@ -21,6 +21,7 @@ export type RuleId =
   | 'valuation'
   | 'softLimit'
   | 'dailyLimit'
+  | 'x402'
   | 'simulation'
   | 'revert'
   | 'unauthorizedRecipient'

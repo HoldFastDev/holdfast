@@ -343,6 +343,27 @@ transaction. They are valued like transfers and count against the same soft and 
 small payments to allowed recipients are signed, large ones wait for the owner. `from` must be the
 agent wallet.
 
+An agent paying for APIs with x402 pays services nobody listed in advance. `x402` lets it, within
+limits of their own:
+
+```json
+"x402": { "maxPaymentUsd": "0.50", "dailyLimitUsd": "10" }
+```
+
+| Payment | Verdict |
+| --- | --- |
+| to a payee in `allowedRecipients` | the agent's normal limits; outside the x402 budget |
+| to any other payee, up to `maxPaymentUsd` and within `dailyLimitUsd` over 24 hours | signed, counted against both the x402 budget and the agent's daily limit |
+| to any other payee, over either limit | REQUIRE_HUMAN_APPROVAL |
+| to a known scam address or a lookalike of a trusted one | BLOCK_CRITICAL, as always |
+| to any other payee, valid for longer than `maxSignatureLifetimeSec` (an hour if that isn't set) | REJECT: an authorization that lasts can be redeemed after the service is gone |
+| `ReceiveWithAuthorization` to a payee not listed | REJECT (only a contract call by the payee redeems it; x402 doesn't use it) |
+
+Without `x402`, a payee must be in `allowedRecipients`. `x402.dailyLimitUsd` can't exceed the
+agent's `dailyLimitUsd`. x402 clients pick the first payment option a server offers; with these
+limits a malicious or compromised server can take at most `maxPaymentUsd` a time and
+`dailyLimitUsd` a day before the owner is asked.
+
 `holdfastAccount(client, address)` in the SDK is a viem-compatible account whose typed-data
 signatures come from Holdfast, for libraries that take a viem account (such as x402 payment
 clients). Held or refused signatures throw `HoldfastSignatureRefused` with the outcome attached.
@@ -431,9 +452,27 @@ API: `GET /admin/api/policies` → `{ document, version }`; `POST /admin/api/pol
 
 ## Roles
 
-`ADMIN_TOKEN_SHA256` is the owner: everything. `VIEWER_TOKEN_SHA256` (optional, `npm run
-admin:token -- --viewer`) sees everything but every change (approve, reject, freeze, rules) is
+`ADMIN_TOKEN_SHA256` is the owner: everything. `VIEWER_TOKEN_SHA256` (optional, `holdfast token
+--viewer`) sees everything but every change (approve, reject, freeze, rules) is
 refused with 403. `GET /admin/api/me` returns the caller's role.
+
+## Allowing a payee from the activity log
+
+A payment refused only because its payee isn't listed shows **Allow this payee** in its details,
+with the full address. Two clicks add it to that agent's `allowedRecipients` through the same
+checks as the rules editor, and the change is recorded as made by the owner. It is refused for a
+known scam address, a look-alike of an address the agent already trusts, and the zero address.
+`POST /admin/api/agents/<id>/recipients` with `{ "address": "0x…" }` does the same (owner token).
+
+## Activity export
+
+The dashboard's **Export** button downloads the last 90 days of activity as CSV: every request,
+approval, freeze and rule change, oldest first, with its verdict, reason, dollar value and
+transaction hash. Either token can export. `GET /admin/api/export?format=csv|json&days=1-3650`
+(optionally `&agent=<id>`) returns up to 100,000 events; when there are more, it returns the most
+recent and the response carries `x-holdfast-truncated`. Text the agent chose, such as a token
+name, can't run as a spreadsheet formula: cells that start with `=`, `+`, `-` or `@` are prefixed
+with an apostrophe. Events are kept for `AUDIT_RETENTION_DAYS` (90 by default).
 
 ## Spend store
 

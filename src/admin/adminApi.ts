@@ -11,6 +11,7 @@
  *  - bearer auth (not cookies) means a malicious site cannot ride the owner's session (no CSRF).
  */
 import type { PolicyEditor } from './policyEditor.js';
+import { toCsv } from './activityExport.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ApprovalService } from '../engine/approvalService.js';
@@ -256,6 +257,28 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
     });
   }
 
+  /** GET /admin/api/export?format=csv|json&days=1-3650[&agent=id]: the activity log for audits. */
+  function exportActivity(req: AdminRequest): AdminResponse {
+    const format = req.query.get('format') ?? 'csv';
+    const days = Number(req.query.get('days') ?? 30);
+    const agent = req.query.get('agent');
+    if (format !== 'csv' && format !== 'json') return json(400, { error: 'format must be csv or json' });
+    if (!Number.isInteger(days) || days < 1 || days > 3650) return json(400, { error: 'days must be 1-3650' });
+    if (agent !== null && !AGENT_ID.test(agent)) return json(400, { error: 'invalid agent id' });
+    const max = 100_000;
+    const rows = deps.audit.since(now() - days * 86_400_000, { ...(agent !== null ? { agentId: agent } : {}), max: max + 1 });
+    const truncated = rows.length > max;
+    const events = truncated ? rows.slice(1) : rows; // drop the oldest
+    const name = `holdfast-activity-${new Date(now()).toISOString().slice(0, 10)}${agent ? `-${agent}` : ''}.${format}`;
+    const headers = {
+      ...BASE_HEADERS,
+      'content-type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="${name}"`,
+      ...(truncated ? { 'x-holdfast-truncated': String(max) } : {}),
+    };
+    return { status: 200, headers, body: format === 'csv' ? toCsv(events) : JSON.stringify({ exportedAt: new Date(now()).toISOString(), days, truncated, events }) };
+  }
+
   function stream(req: AdminRequest): AdminResponse {
     if (activeStreams >= maxStreams) return json(503, { error: 'too many live connections' });
     const encoder = new TextEncoder();
@@ -371,6 +394,7 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
       if (method === 'GET') {
         if (route === '/overview') return overview();
         if (route === '/events') return events(req);
+        if (route === '/export') return exportActivity(req);
         if (route === '/stream') return stream(req);
         if (route === '/approvals') {
           return json(200, { pending: deps.approvals.listPending().map(approvalView), recent: deps.history.recent(30) });
@@ -393,6 +417,19 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
         const agent = /^\/agents\/([^/]+)\/(freeze|unfreeze)$/.exec(route);
         if (agent) return agentAction(agent[1]!, agent[2] as 'freeze' | 'unfreeze', req.body);
         if (route === '/policies') return savePolicies(req.body);
+        const recipient = /^\/agents\/([^/]+)\/recipients$/.exec(route);
+        if (recipient) {
+          if (!deps.policies) return json(404, { error: 'policy editing is not available' });
+          let address: unknown;
+          try {
+            address = (JSON.parse(req.body) as { address?: unknown }).address;
+          } catch {
+            return json(400, { error: 'body must be { "address": "0x…" }' });
+          }
+          if (typeof address !== 'string') return json(400, { error: 'body must be { "address": "0x…" }' });
+          const result = deps.policies.allowRecipient(decodeURIComponent(recipient[1]!), address, `dashboard owner, allowing payee ${address}`);
+          return result.ok ? json(200, { added: result.changed.length > 0, version: result.version }) : json(result.status, { error: result.error });
+        }
         const createMandate = /^\/agents\/([^/]+)\/mandates$/.exec(route);
         if (createMandate && deps.mandates) {
           let body: unknown;

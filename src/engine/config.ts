@@ -54,6 +54,11 @@ export interface AgentPolicy {
   maxSingleApprovalUsd: bigint;
   softLimitUsd: bigint;
   dailyLimitUsd: bigint;
+  /**
+   * Signed payments (EIP-3009, as x402 uses) to payees not in allowedRecipients: allowed up to
+   * `maxPaymentUsd` each and `dailyLimitUsd` in total over 24 hours. null: only listed payees.
+   */
+  x402: { maxPaymentUsd: bigint; dailyLimitUsd: bigint } | null;
   /** Simulation guard: max net value loss on a trade, in basis points of value sent. */
   maxSlippageBps: number;
   /** Simulation guard: max absolute net loss on one trade, micro-USD. */
@@ -277,6 +282,15 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
   const softLimitUsd = readFixed(raw.softLimitUsd, USD_DECIMALS, `${p}.softLimitUsd`);
   const dailyLimitUsd = readFixed(raw.dailyLimitUsd, USD_DECIMALS, `${p}.dailyLimitUsd`);
   if (softLimitUsd > dailyLimitUsd) fail(`${p}.softLimitUsd`, 'must not exceed dailyLimitUsd');
+  let x402: AgentPolicy['x402'] = null;
+  if (raw.x402 !== undefined && raw.x402 !== null) {
+    if (!isObject(raw.x402)) fail(`${p}.x402`, 'must be { "maxPaymentUsd": …, "dailyLimitUsd": … }');
+    const maxPaymentUsd = readFixed(raw.x402.maxPaymentUsd, USD_DECIMALS, `${p}.x402.maxPaymentUsd`, { positive: true });
+    const x402Daily = readFixed(raw.x402.dailyLimitUsd, USD_DECIMALS, `${p}.x402.dailyLimitUsd`, { positive: true });
+    if (maxPaymentUsd > x402Daily) fail(`${p}.x402.maxPaymentUsd`, 'must not exceed x402.dailyLimitUsd');
+    if (x402Daily > dailyLimitUsd) fail(`${p}.x402.dailyLimitUsd`, 'must not exceed the agent\'s dailyLimitUsd');
+    x402 = { maxPaymentUsd, dailyLimitUsd: x402Daily };
+  }
 
   const maxSlippageBps = raw.maxSlippageBps ?? 100;
   if (typeof maxSlippageBps !== 'number' || !Number.isInteger(maxSlippageBps) || maxSlippageBps < 0 || maxSlippageBps > 10_000) {
@@ -346,6 +360,7 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     maxSingleApprovalUsd: readFixed(raw.maxSingleApprovalUsd, USD_DECIMALS, `${p}.maxSingleApprovalUsd`),
     softLimitUsd,
     dailyLimitUsd,
+    x402,
     maxSlippageBps,
     // Defaults to the soft limit: losing more than that on one trade always blocks.
     maxSingleTxUsd: raw.maxSingleTxUsd === undefined ? softLimitUsd : readFixed(raw.maxSingleTxUsd, USD_DECIMALS, `${p}.maxSingleTxUsd`),
