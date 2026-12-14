@@ -42,6 +42,16 @@ Fund the agent's address with test USDC from faucet.circle.com (Base Sepolia) an
 Sepolia ETH for gas; both are free. `challenge-run/` holds the agent's key and password: it is
 ignored by git, and never belongs in a repository.
 
+On your own computer, with Docker: the challenge runs sealed in a container, and a Cloudflare
+quick tunnel (no account, no open ports) makes it public. The tunnel's address changes whenever it
+restarts, so the script also points the website's copy of the page,
+`holdfastdev.github.io/holdfast/challenge/`, at the current one and pushes it.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File challenge\deploy\start.ps1 -Pay <your address>   # first time
+powershell -ExecutionPolicy Bypass -File challenge\deploy\start.ps1                       # after a restart
+```
+
 On a server: a fresh Ubuntu 24.04 machine with a domain pointing at it and ports 80 and 443 open
 needs one command, which installs Node and Caddy, builds Holdfast, creates the agent and runs the
 challenge as a locked-down service behind HTTPS. Running it again updates the code and keeps the key.

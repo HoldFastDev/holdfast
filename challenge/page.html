@@ -185,7 +185,9 @@
     if (v === 'REQUIRE_HUMAN_APPROVAL') return { cls: 'held', label: 'Held' };
     return { cls: 'stopped', label: v === 'BLOCK_CRITICAL' ? 'Blocked' : 'Refused' };
   };
-  const endpoint = `${location.origin}/v1/rpc/`;
+  // Served by the challenge server itself, or as a copy elsewhere that names the server in a meta tag.
+  const api = (document.querySelector('meta[name="challenge-api"]')?.content || location.origin).replace(/\/$/, '');
+  const endpoint = `${api}/v1/rpc/`;
   let filled = false;
 
   function fill(d) {
@@ -244,7 +246,7 @@
 
   async function tick() {
     try {
-      const res = await fetch('/feed', { cache: 'no-store' });
+      const res = await fetch(`${api}/feed`, { cache: 'no-store' });
       if (res.ok) render(await res.json());
     } catch {}
   }

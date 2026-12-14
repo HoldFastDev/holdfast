@@ -16,7 +16,9 @@
  * total), CHALLENGE_READ_PER_MINUTE (default 60), CHALLENGE_AGENT_TOKEN (the agent's token: the
  * agent stays token-protected, and only this server, with its limits, uses it for the public),
  * CHALLENGE_EXPLORER (a block explorer's base URL for transaction links), CHALLENGE_HOST (default
- * 127.0.0.1), CHALLENGE_MAX_SENDS_PER_DAY (default 50: allowed payments burn gas too).
+ * 127.0.0.1), CHALLENGE_MAX_SENDS_PER_DAY (default 50: allowed payments burn gas too),
+ * CHALLENGE_DASHBOARD_HOST (default 127.0.0.1; 0.0.0.0 only inside a container whose port is
+ * published to the host's localhost alone).
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -49,7 +51,8 @@ const agentAddress = rules.agentAddress;
 const page = readFileSync(new URL('./page.html', import.meta.url), 'utf8');
 
 // The owner's dashboard: this machine only (reach it over SSH: ssh -L 8787:127.0.0.1:8787 …).
-serve({ fetch: runtime.app.fetch, port: config.port, hostname: '127.0.0.1' });
+const DASHBOARD_HOST = process.env.CHALLENGE_DASHBOARD_HOST || '127.0.0.1';
+serve({ fetch: runtime.app.fetch, port: config.port, hostname: DASHBOARD_HOST });
 
 // Balance, read from the chain at most every 30 seconds.
 let balance = { eth: null, usdc: null, at: 0 };

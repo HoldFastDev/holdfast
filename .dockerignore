@@ -11,3 +11,5 @@ demo/policies.demo.json
 *.keystore.json
 .run.mts
 .preview.mts
+challenge-run
+site
