@@ -49,6 +49,8 @@
   pre { margin: 0; background: #0a0c11; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; overflow-x: auto; font: 13.5px/1.6 var(--mono); color: #d6d9e0; }
   .k { color: #a5a8ff; } .s { color: #9ad5b6; } .c { color: var(--dim); }
   code { font: 14px var(--mono); color: #d6d9e0; overflow-wrap: anywhere; }
+  /* Grid children may shrink below their content, so long addresses and code wrap or scroll instead of widening the page. */
+  .hero > *, .cols > *, ol.steps > li, .facts > * { min-width: 0; }
   .facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 22px; margin: 0; }
   .facts dt { color: var(--muted); }
   .facts dd { margin: 0; }
