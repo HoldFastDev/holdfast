@@ -2,7 +2,7 @@
 
 **The transaction firewall for AI agents that hold crypto.**
 
-[Website](https://holdfastdev.github.io/holdfast/) · [Demo video](https://holdfastdev.github.io/holdfast/#demo) · [Quick start](#quick-start) · [Security review](AUDIT.md)
+[Website](https://holdfastdev.github.io/holdfast/) · [Live challenge](https://holdfastdev.github.io/holdfast/challenge/) · [Demo video](https://holdfastdev.github.io/holdfast/#demo) · [Quick start](#quick-start) · [Security review](AUDIT.md)
 
 [![holdfast MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/HoldFastDev/holdfast/badges/score.svg)](https://glama.ai/mcp/servers/HoldFastDev/holdfast)
 [![M8ven Score](https://m8ven.ai/badge/mcp/holdfastdev-holdfast-ykdjz2?v=4e38395a0cfcc72922b52db633d9c7ac&variant=verified)](https://m8ven.ai/mcp/holdfastdev-holdfast-ykdjz2?s=readme)

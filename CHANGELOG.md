@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.1
 
 - **viem's newest versions work out of the box.** viem now asks the RPC to fill in a transaction
   (`eth_fillTransaction`) before building it itself. Holdfast refused that with a generic error code,
