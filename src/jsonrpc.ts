@@ -1,5 +1,7 @@
 /** Error code used for every error the proxy itself generates. */
 export const PROXY_ERROR_CODE = -32000;
+/** JSON-RPC 2.0's code for a method the server doesn't offer. */
+export const METHOD_NOT_FOUND_CODE = -32601;
 /** The request is paused, not failed: a human must approve it (poll the approval status). */
 export const HELD_FOR_APPROVAL_CODE = -32001;
 

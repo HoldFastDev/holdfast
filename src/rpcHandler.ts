@@ -9,6 +9,7 @@ import { decodeTypedData, describeTypedData, type DecodedTypedData } from './int
 import {
   errorResponse,
   HELD_FOR_APPROVAL_CODE,
+  METHOD_NOT_FOUND_CODE,
   parseRequest,
   RpcError,
   type JsonRpcRequest,
@@ -457,7 +458,9 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
         return await gateAndForward(canonical, { agentId, method: 'eth_signTypedData_v4', requestId: request.id, ...typedData });
       }
       log.warn('method.rejected', { agentId, method: request.method });
-      throw new RpcError('Method not allowed by proxy', { method: request.method });
+      // The standard "method not found" code, so clients that probe optional methods (viem tries
+      // eth_fillTransaction before building a transaction itself) fall back instead of failing.
+      throw new RpcError('Method not allowed by proxy', { method: request.method }, METHOD_NOT_FOUND_CODE);
     } catch (err) {
       if (err instanceof RpcError) return errorResponse(request.id, err.message, err.data, err.code);
       log.error('internal.error', { agentId, method: request.method, reason: errorMessage(err) });

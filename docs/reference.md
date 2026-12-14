@@ -9,7 +9,7 @@ Everything the firewall does, in detail. For an overview start with the [README]
 | `eth_call`, `eth_getBalance`, `eth_blockNumber`, `eth_estimateGas` + supporting reads (`eth_chainId`, `eth_getTransactionCount`, `eth_feeHistory`, receipts, logs, …) | Forwarded unchanged |
 | `eth_sendRawTransaction` | Decoded with `parseTransaction`, sender recovered with `recoverTransactionAddress`, logged, evaluated by the policy engine; forwarded only on `ALLOW` |
 | `eth_signTypedData_v4` | EIP-712 payload parsed, digest computed with `hashTypedData`, logged, evaluated by the policy engine; forwarded only on `ALLOW` |
-| Anything else | Rejected with `-32000 Method not allowed by proxy` |
+| Anything else | Rejected with `-32601 Method not allowed by proxy`, JSON-RPC's code for a method the server doesn't offer, so clients that probe optional methods such as `eth_fillTransaction` fall back |
 
 Batches (JSON arrays) are supported; each call is routed independently.
 

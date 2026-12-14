@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **viem's newest versions work out of the box.** viem now asks the RPC to fill in a transaction
+  (`eth_fillTransaction`) before building it itself. Holdfast refused that with a generic error code,
+  and a fresh viem client could then report "Method not allowed by proxy" instead of Holdfast's real
+  reason for a decision. Methods Holdfast doesn't offer are now answered with JSON-RPC's standard
+  "method not found" code (`-32601`), which viem recognises and stops asking for.
 - **Token signatures must use the token's own layout.** `TransferWithAuthorization`,
   `ReceiveWithAuthorization`, `CancelAuthorization` and `Permit` are signed only with the fields a
   token actually hashes, in its order (EIP-3009, EIP-2612 or DAI's permit). A payload that reorders

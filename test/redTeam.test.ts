@@ -416,6 +416,16 @@ describe('1. calldata & selector bypasses', () => {
     }
     expect(h.upstream).toHaveLength(0);
   });
+
+  it('answers methods it does not offer with the standard "method not found" code, so clients fall back', async () => {
+    const h = rpcHarness();
+    for (const method of ['eth_fillTransaction', 'debug_traceCall', 'eth_createAccessList']) {
+      const err = errorOf(await h.call('agent-a', method, [{ from: AGENT, to: ATTACKER }]));
+      expect(err?.code).toBe(-32601);
+      expect(err?.message).toBe('Method not allowed by proxy');
+    }
+    expect(h.upstream).toHaveLength(0);
+  });
 });
 
 // ═════════════════════════════ 2. envelope ═════════════════════════════
