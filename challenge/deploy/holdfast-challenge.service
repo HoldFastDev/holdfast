@@ -1,0 +1,43 @@
+[Unit]
+Description=Holdfast public challenge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=holdfast
+Group=holdfast
+WorkingDirectory=/var/lib/holdfast-challenge
+ExecStart=/usr/bin/node /opt/holdfast/challenge/server.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+MemoryMax=700M
+
+# The service can write only its own folder: not its code, not the rest of the system.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/holdfast-challenge
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

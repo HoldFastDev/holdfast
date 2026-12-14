@@ -25,8 +25,8 @@ the challenge the owner approves none of them, so a held request is never a win.
 
 Visitors are limited to a few signing attempts a minute each, with a cap for everyone together, so
 nobody can burn the gas money. Any call that isn't a plain read counts as an attempt, and batches
-are refused, so one request is always one call. The feed shows each attempt's verdict and Holdfast's reason, and the
-rules without how the key and token are stored.
+are refused, so one request is always one call. The feed shows each attempt's verdict and
+Holdfast's reason, and the rules without how the key and token are stored.
 
 ## Running it
 
@@ -41,6 +41,14 @@ node ../challenge/server.mjs                     # http://localhost:8080
 Fund the agent's address with test USDC from faucet.circle.com (Base Sepolia) and a little Base
 Sepolia ETH for gas; both are free. `challenge-run/` holds the agent's key and password: it is
 ignored by git, and never belongs in a repository.
+
+On a server: a fresh Ubuntu 24.04 machine with a domain pointing at it and ports 80 and 443 open
+needs one command, which installs Node and Caddy, builds Holdfast, creates the agent and runs the
+challenge as a locked-down service behind HTTPS. Running it again updates the code and keeps the key.
+
+```bash
+git clone https://github.com/HoldFastDev/holdfast.git && sudo bash holdfast/challenge/deploy/install.sh <domain> <your address>
+```
 
 Settings, in `challenge-run/.env` or the environment: `CHALLENGE_PORT` (8080), `CHALLENGE_HOST`
 (127.0.0.1), `CHALLENGE_IP_HEADER` (the header your tunnel or proxy sets with the visitor's

@@ -1,0 +1,16 @@
+{$DOMAIN} {
+	request_body {
+		max_size 64KB
+	}
+	encode gzip
+	reverse_proxy 127.0.0.1:8080 {
+		# Set, not appended: whatever address a visitor claims is replaced with the real one.
+		header_up X-Real-IP {remote_host}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
