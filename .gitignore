@@ -8,3 +8,5 @@ keys/
 *.keystore.json
 # The integrations are libraries: their lock files only pin test dependencies
 integrations/*/package-lock.json
+# The public challenge: its key, password and database
+challenge-run/

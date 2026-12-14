@@ -79,5 +79,28 @@ export function validateTypedDataSchema(data: {
     return null;
   };
 
+  const canonical = CANONICAL[data.primaryType];
+  if (canonical) {
+    const declared = primary.map((f) => `${f.type} ${f.name}`).join(',');
+    if (!canonical.includes(declared)) {
+      return `${data.primaryType} must use its standard layout (${canonical.map((c) => `${data.primaryType}(${c})`).join(' or ')}); this one declares (${declared})`;
+    }
+  }
+
   return checkStruct(data.domain, domainType, 'domain', 0) ?? checkStruct(data.message, primary, 'message', 0);
 }
+
+/**
+ * The only layouts a token accepts for these, field for field. A token hashes its own fixed type
+ * string, so any other layout is either worthless or meant for some other contract; either way it
+ * isn't signed.
+ */
+const CANONICAL: Readonly<Record<string, readonly string[]>> = {
+  TransferWithAuthorization: ['address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce'],
+  ReceiveWithAuthorization: ['address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce'],
+  CancelAuthorization: ['address authorizer,bytes32 nonce'],
+  Permit: [
+    'address owner,address spender,uint256 value,uint256 nonce,uint256 deadline', // EIP-2612
+    'address holder,address spender,uint256 nonce,uint256 expiry,bool allowed', // DAI
+  ],
+};

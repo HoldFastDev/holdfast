@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Token signatures must use the token's own layout.** `TransferWithAuthorization`,
+  `ReceiveWithAuthorization`, `CancelAuthorization` and `Permit` are signed only with the fields a
+  token actually hashes, in its order (EIP-3009, EIP-2612 or DAI's permit). A payload that reorders
+  them, adds a field or retypes one is refused: a real token can't use it, so it was only ever meant
+  for some other contract.
+- **The challenge's rules under attack, as a test.** `test/challengeAttacks.test.ts` sends the
+  public challenge's rules 41 attacks (transfers, approvals, permits, EIP-3009, EIP-7702, raw and
+  user-operation sends, typed-data tricks) and checks that none is signed, that ordinary payments
+  still go through, and that $0.90 payments stop at five a day, also when sent all at once.
+
 ## 0.17.0
 
 - **`holdfast init` and `holdfast start`.** `npx -y @holdfastdev/holdfast init` sets Holdfast up in

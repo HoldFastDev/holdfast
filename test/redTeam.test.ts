@@ -466,7 +466,7 @@ describe('3. signature & EIP-712 bypasses', () => {
       typed('Permit', types, { owner: AGENT, spender: ROUTER, operator: ATTACKER, value: '1', nonce: '0', deadline: String(nowSec() + 60) }),
     );
     expect(r.verdict).toBe('REJECT');
-    expect(r.findings[0]?.message).toMatch(/message\.spender is not declared/);
+    expect(r.findings[0]?.message).toMatch(/message\.spender is not declared|must use its standard layout/);
   });
 
   it('Permit2 decoy: harmless `details` next to the signed `permitted`', async () => {
