@@ -22,7 +22,7 @@ function siwe(over: Partial<Record<'domain' | 'address' | 'statement' | 'uri' | 
     version: '1',
     chain: '1',
     issued: '2026-12-06T11:59:00Z',
-    expires: null as string | null,
+    expires: '2026-12-06T12:30:00Z' as string | null,
     extra: null as string | null,
     ...over,
   };
@@ -76,6 +76,7 @@ describe('EIP-4361 checks', () => {
     expect(reason(check(siwe({ issued: '2026-12-05T12:00:00Z' })))).toMatch(/10 minutes/);
     expect(reason(check(siwe({ expires: '2026-12-06T11:59:30Z' })))).toMatch(/expired/);
     expect(reason(check(siwe({ expires: '2026-12-08T12:00:00Z' })))).toMatch(/maxSignatureLifetimeSec/);
+    expect(reason(check(siwe({ expires: null })))).toMatch(/no Expiration Time/);
   });
 
   it('refuses anything that is not a well-formed sign-in message', () => {
@@ -101,7 +102,8 @@ describe('personal_sign through the firewall', () => {
     queues.push(s.queue);
     return s;
   };
-  const freshSiwe = () => siwe({ issued: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') });
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const freshSiwe = () => siwe({ issued: iso(Date.now()), expires: iso(Date.now() + 30 * 60_000) });
 
   it('signs an allowed sign-in with the agent key', async () => {
     const s = stack({ signInDomains: ['app.example.com'] });

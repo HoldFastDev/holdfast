@@ -308,7 +308,8 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     fail(`${p}.maxSignatureLifetimeSec`, 'must be an integer between 60 and 2592000');
   }
 
-  const orderLifetime = raw.maxOrderLifetimeSec ?? 2_592_000;
+  // A listing stays fillable at today's price for as long as it's open: a day unless the owner says.
+  const orderLifetime = raw.maxOrderLifetimeSec ?? 86_400;
   if (typeof orderLifetime !== 'number' || !Number.isInteger(orderLifetime) || orderLifetime < 60 || orderLifetime > 31_536_000) {
     fail(`${p}.maxOrderLifetimeSec`, 'must be an integer between 60 and 31536000');
   }

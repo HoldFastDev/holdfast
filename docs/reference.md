@@ -208,7 +208,7 @@ fields:
 | `uniswapV2Routers`, `uniswapV2Factory`, `uniswapV2PairInitCodeHash` | Ethereum V2 | V2 swap decoding and pair derivation |
 | `universalRouters` | none | Universal Routers whose `execute()` plans are decoded (see above) |
 | `uniswapV4PoolManager` | Ethereum's | Uniswap V4 PoolManager; without one, V4 swaps go to a human |
-| `maxOrderLifetimeSec` | 2592000 (30 days) | Seaport orders must end within this window |
+| `maxOrderLifetimeSec` | 86400 (a day) | Seaport orders must end within this window, up to a year. An open listing can be filled at today's price for as long as it lasts |
 | `orderFeeRecipients` | none | Who a Seaport order may pay besides the agent and `allowedRecipients` (marketplace and creator fees) |
 | `aavePools` | none | Aave V3 Pools whose calls are decoded (see Lending and vaults) |
 | `erc4626Vaults` | none | `{ "<vault>": "<asset>" }`: ERC-4626 vaults whose calls are decoded |

@@ -27,6 +27,7 @@ export interface SignInMessage {
   nonce: string;
   issuedAt: string;
   expirationTime: string | null;
+  notBefore: string | null;
 }
 
 export type SignInCheck = { ok: true; message: SignInMessage; text: string } | { ok: false; reason: string };
@@ -111,7 +112,7 @@ export function parseSignInMessage(text: string): SignInMessage | null {
   const notBefore = fields.get('Not Before');
   if (notBefore !== undefined && !ISO_8601.test(notBefore)) return null;
 
-  return { domain, address, statement, uri: fields.get('URI')!, version: fields.get('Version')!, chainId, nonce, issuedAt, expirationTime };
+  return { domain, address, statement, uri: fields.get('URI')!, version: fields.get('Version')!, chainId, nonce, issuedAt, expirationTime, notBefore: notBefore ?? null };
 }
 
 /** Decides whether this personal_sign request is a sign-in the policy allows. */
@@ -143,12 +144,15 @@ export function checkSignIn(params: unknown, policy: SignInPolicy, now: number =
 
   const issued = Date.parse(message.issuedAt);
   if (Math.abs(issued - now) > ISSUED_AT_TOLERANCE_MS) return { ok: false, reason: 'the message was not issued within the last 10 minutes' };
-  if (message.expirationTime !== null) {
-    const expires = Date.parse(message.expirationTime);
-    if (expires <= now) return { ok: false, reason: 'the message has already expired' };
-    if (policy.maxLifetimeSec !== null && expires - now > policy.maxLifetimeSec * 1000) {
-      return { ok: false, reason: `the message stays valid longer than maxSignatureLifetimeSec (${policy.maxLifetimeSec}s)` };
-    }
+  // A signed sign-in is a login anyone holding it can replay, so it must end, and soon.
+  if (message.expirationTime === null) return { ok: false, reason: 'the message has no Expiration Time, so the sign-in would never expire' };
+  const expires = Date.parse(message.expirationTime);
+  if (expires <= now) return { ok: false, reason: 'the message has already expired' };
+  if (policy.maxLifetimeSec !== null && expires - now > policy.maxLifetimeSec * 1000) {
+    return { ok: false, reason: `the message stays valid longer than maxSignatureLifetimeSec (${policy.maxLifetimeSec}s)` };
+  }
+  if (message.notBefore !== null && Date.parse(message.notBefore) >= expires) {
+    return { ok: false, reason: 'the message only becomes valid after it expires' };
   }
   return { ok: true, message, text: decoded.text };
 }

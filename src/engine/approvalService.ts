@@ -196,8 +196,9 @@ export class ApprovalService {
         }
       }
 
-      // Count it before broadcasting so a concurrent request can't slip under the daily cap.
-      if (approval.kind === 'transaction') {
+      // Count it before broadcasting so a concurrent request can't slip under the daily cap. Signed
+      // payments and listings move money too, so they count like transactions.
+      if ((approval.txUsd ?? 0) > 0) {
         await this.deps.spend.recordApprovedSpend(approval.agentId, approval.txUsd ?? 0, approval.txHash ?? approval.approvalId);
       }
 

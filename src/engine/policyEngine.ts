@@ -411,7 +411,7 @@ export class PolicyEngine {
       if (a.unlistedPayee !== null && (await this.overX402Limits(a, req.agentId, policy, usd))) {
         return this.settleMandate(await this.finish(a, req.agentId, usd), match);
       }
-      return this.settleMandate(await this.applyLimits(a, req.agentId, policy, usd, null, null, match !== null), match);
+      return this.settleMandate(await this.applyLimits(a, req.agentId, policy, usd, null, null, match), match);
     }
 
     this.checkEnvelope(req, a);
@@ -450,7 +450,7 @@ export class PolicyEngine {
     }
     if (a.needsReview || txUsd === null) return this.settleMandate(await this.finish(a, req.agentId, txUsd, undefined, sim), match);
 
-    return this.settleMandate(await this.applyLimits(a, req.agentId, policy, txUsd, req.hash ?? null, sim, match !== null), match);
+    return this.settleMandate(await this.applyLimits(a, req.agentId, policy, txUsd, req.hash ?? null, sim, match), match);
   }
 
   /** Rule 4: per-request soft limit and rolling 24h spend. */
@@ -461,10 +461,12 @@ export class PolicyEngine {
     txUsd: bigint,
     id: string | null,
     sim: SimulationAssessment | null,
-    /** The owner already said yes to this through a mandate: no soft-limit hold. */
-    preapproved = false,
+    /** The task the owner gave for this, if any: no soft-limit hold for what the task covers. */
+    match: MandateMatch | null = null,
   ): Promise<PolicyResult> {
     const req = { agentId, hash: id };
+    // A task covers what was decoded and matched; anything simulation found on top is not covered.
+    const preapproved = match !== null && txUsd <= match.usd + a.feeMicro;
     if (txUsd > policy.softLimitUsd && !preapproved) {
       const gas = a.feeMicro > 0n ? ` (incl. up to ${money(a.feeMicro)} gas)` : '';
       a.review('softLimit', `transaction value ${money(txUsd)}${gas} exceeds soft limit ${money(policy.softLimitUsd)}`);
@@ -952,8 +954,15 @@ export class PolicyEngine {
         if (operator) a.effects.push({ kind: 'approve', token: collection, spender: operator, amount: args[1] === false ? 0n : maxUint256 });
         if (args[1] === false) return; // revoking
         if (!operator || !ctx.policy.whitelistedSpenders.has(operator)) {
-          a.reject('approval', `ERC-721 setApprovalForAll: operator ${String(args[0])} is not whitelisted`);
+          return a.reject('approval', `setApprovalForAll: operator ${String(args[0])} is not whitelisted`);
         }
+        // Every item in the collection, now and later: never more than one approval may cover. The
+        // selector is shared with ERC-1155, whose items Holdfast can't value at all.
+        const tp = ctx.policy.tokens.get(collection);
+        if (tp?.standard !== 'erc721') {
+          return a.review('approval', `setApprovalForAll on ${show(collection)}, a collection with no configured value: every item it holds could be moved`);
+        }
+        a.review('approval', `setApprovalForAll lets ${show(operator)} move every ${tp.symbol} the agent holds, not one item: the owner decides`);
         return;
       }
       case 'transferFrom':
@@ -1344,7 +1353,9 @@ export class PolicyEngine {
               a.reject('calldata', `${l}: malformed amount`);
               continue;
             }
-            agentPays(c, owed(c) < max ? owed(c) : max, l);
+            // The chain charges the full open debt, which may be more than this plan tracked (a TAKE
+            // beyond the credit, say), up to maxAmount: count maxAmount.
+            agentPays(c, owed(c) > max ? owed(c) : max, l);
             debt.delete(c);
             continue;
           }
@@ -1369,9 +1380,17 @@ export class PolicyEngine {
               a.reject('calldata', `${l}: malformed amount`);
               continue;
             }
-            const got = amt === V4_OPEN_DELTA || amt > due(c) ? due(c) : amt;
-            deliver(c, got, to);
-            credit.set(c, due(c) - got);
+            if (amt === V4_OPEN_DELTA || amt <= due(c)) {
+              const got = amt === V4_OPEN_DELTA ? due(c) : amt;
+              deliver(c, got, to);
+              credit.set(c, due(c) - got);
+              continue;
+            }
+            // PoolManager.take() doesn't check credit: taking more than is owed opens a debt for the
+            // rest, which a later settle charges to the agent. The recipient gets all of it.
+            deliver(c, amt, to);
+            debt.set(c, owed(c) + (amt - due(c)));
+            credit.delete(c);
             continue;
           }
           case 0x0f: {
@@ -1745,12 +1764,17 @@ export class PolicyEngine {
     this.noteSwapRoute(ctx, a, s.fn, s.tokenOut, s.pools);
 
     const recipient = this.checkSwapRecipient(ctx, router, s.recipient, s.fn, a, true, s.literal === true);
-    if (recipient !== null && (recipient === router || recipient === ADDRESS_THIS || recipient === ZERO_ADDRESS)) {
+    if (recipient !== null && (recipient === router || recipient === ADDRESS_THIS || (recipient === ZERO_ADDRESS && s.literal === true))) {
       a.routerHeld.add(s.tokenOut);
     }
 
     const amount = asUint(s.amount);
     if (amount === null) return a.reject('calldata', `swap ${s.fn}: malformed amount`);
+    // SwapRouter02 reads an amountIn of 0 as "the router's whole balance" (CONTRACT_BALANCE), an
+    // amount only known on-chain, so neither the spend nor the floor can be checked.
+    if (amount === 0n && s.literal !== true) {
+      return a.review('calldata', `swap ${s.fn}: an amount of 0 swaps whatever the router holds, which can't be valued before it runs`);
+    }
     if (ctx.policy.enforceMinOutput) this.checkSwapFloor(ctx.policy, s.fn, s.tokenIn, amount, s.tokenOut, s.minOut, a);
     // Only the part of a WETH input actually covered by attached ETH is "paid with ETH"; the rest
     // is pulled from the agent's WETH balance and must be counted.
@@ -2068,8 +2092,12 @@ export class PolicyEngine {
       a.reject('recipient', `${fn}: this router has no recipient constants, so ${show(recipient)} is a real address and the output would be lost`);
       return null;
     }
-    const toRouter = recipient === router || recipient === ADDRESS_THIS || recipient === ZERO_ADDRESS;
-    if (recipient === ctx.from || recipient === MSG_SENDER || ctx.policy.allowedRecipients.has(recipient) || (allowRouter && toRouter)) {
+    // address(0) means the router only on the original SwapRouter; SwapRouter02 sends to it, burning the output.
+    const toRouter = recipient === router || recipient === ADDRESS_THIS || (literal && recipient === ZERO_ADDRESS);
+    if (recipient === ctx.from || recipient === MSG_SENDER || (allowRouter && toRouter)) return recipient;
+    if (ctx.policy.allowedRecipients.has(recipient)) {
+      // Output paid to someone else is a payment, and a task must say so.
+      a.effects.push({ kind: 'payout', to: recipient });
       return recipient;
     }
     a.reject(

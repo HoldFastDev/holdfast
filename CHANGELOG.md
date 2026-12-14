@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+An independent review of the code found these, all fixed with tests:
+
+- **Uniswap V4 plans that take more than they're owed are counted.** A TAKE beyond the plan's credit
+  opens a debt the agent pays; it was counted as $0. SETTLE_ALL now counts its maximum, and a task
+  only lifts the soft limit for what it actually covers.
+- **Owner-approved signed payments and listings count toward the daily limit,** like transactions.
+- **`setApprovalForAll` is held for the owner** (it covers every item, and ERC-1155 can't be valued).
+- **SwapRouter02:** an `amountIn` of 0 (the router's whole balance) is held, and address(0) is no
+  longer treated as the router (SwapRouter02 burns output sent there).
+- **Sign-in messages must expire,** within `maxSignatureLifetimeSec`.
+- **Seaport listings default to a day** (`maxOrderLifetimeSec`), not 30 days.
+- **Tasks see swap output paid to someone else** as a payment.
+
 ## 0.17.3
 
 - **Swap floors are checked by default.** `enforceMinOutput` is now on unless a policy sets it to
