@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import { config } from './config.js';
 import { log } from './logger.js';
+import { isLoopbackHost } from './requestGuard.js';
 import { startTelegramPolling } from './notifications/telegram.js';
 import { buildRuntime } from './runtime.js';
 
@@ -11,6 +12,20 @@ try {
   // Fail closed: never serve with a signer that can't sign for its agent.
   log.error('signer.verification_failed', { reason: err instanceof Error ? err.message : String(err) });
   process.exit(1);
+}
+
+// An agent without a token is driven by whoever can reach the port. Fine on this machine only,
+// which a reverse proxy (TRUST_PROXY) means it isn't.
+if ((!isLoopbackHost(config.host) || config.trustProxy) && !config.allowAgentsWithoutToken) {
+  const open = runtime.agentsWithoutToken();
+  if (open.length > 0) {
+    log.error('server.agents_without_token', {
+      host: config.host,
+      agents: open,
+      fix: 'give each agent a token (holdfast token, or authTokenSha256 in the policy), listen on 127.0.0.1, or set ALLOW_AGENTS_WITHOUT_TOKEN=true if a firewall already limits who can connect',
+    });
+    process.exit(1);
+  }
 }
 
 const server = serve({ fetch: runtime.app.fetch, port: config.port, hostname: config.host }, (info) => {

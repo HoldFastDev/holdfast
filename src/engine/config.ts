@@ -71,7 +71,6 @@ export interface AgentPolicy {
   maxSingleTxUsd: bigint;
   /** Worst-case gas fee (gas × maxFeePerGas) allowed per transaction, micro-USD. */
   maxTxFeeUsd: bigint;
-  /** If set, permit-style signatures must expire within this many seconds. */
   /** How long a permit or transfer authorization may stay usable. Always set: an hour unless the policy says otherwise. */
   maxSignatureLifetimeSec: number;
   /** Seaport orders (marketplace listings) the agent signs must end within this many seconds. */
@@ -314,6 +313,8 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     fail(`${p}.maxOrderLifetimeSec`, 'must be an integer between 60 and 31536000');
   }
 
+  if (raw.enforceMinOutput !== undefined && typeof raw.enforceMinOutput !== 'boolean') fail(`${p}.enforceMinOutput`, 'must be true or false');
+
   const authToken = raw.authTokenSha256;
   if (authToken !== undefined && (typeof authToken !== 'string' || !/^[0-9a-fA-F]{64}$/.test(authToken))) {
     fail(`${p}.authTokenSha256`, 'must be a hex sha256 digest');
@@ -378,7 +379,8 @@ function readAgent(agentId: string, input: unknown): AgentPolicy {
     aavePools: readAddressSet(raw.aavePools, `${p}.aavePools`, false),
     erc4626Vaults: readVaults(raw.erc4626Vaults, `${p}.erc4626Vaults`),
     mandates: readMandatePolicy(raw.mandates, `${p}.mandates`),
-    enforceMinOutput: raw.enforceMinOutput === true,
+    // On unless the owner turns it off: a swap with no floor can be sandwiched for its whole value.
+    enforceMinOutput: raw.enforceMinOutput !== false,
     nativeSymbol,
     uniswapV3Factory: addressKey(
       raw.uniswapV3Factory === undefined ? UNISWAP_V3_FACTORY : readAddress(raw.uniswapV3Factory, `${p}.uniswapV3Factory`),

@@ -54,6 +54,8 @@ function agentPolicy(): Record<string, unknown> {
     maxSingleApprovalUsd: 1000,
     softLimitUsd: 500,
     dailyLimitUsd: 2000,
+    // These suites test other rules with swaps that set no floor; the floor check has its own tests.
+    enforceMinOutput: false,
   };
 }
 
@@ -288,6 +290,16 @@ describe('infinite approvals (rule 2 & 3)', () => {
     const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'increaseAllowance', args: [ROUTER, maxUint256] });
     const r = await engine.evaluate(tx({ data }));
     expect(r.verdict).toBe('REJECT');
+  });
+
+  it('checks swap floors unless the owner turns it off', () => {
+    const parse = (extra: Record<string, unknown>) => {
+      const { enforceMinOutput: _off, ...base } = agentPolicy();
+      return parsePolicyConfig({ agents: { a: { ...base, ...extra } } }).get('a')!.enforceMinOutput;
+    };
+    expect(parse({})).toBe(true);
+    expect(parse({ enforceMinOutput: false })).toBe(false);
+    expect(() => parse({ enforceMinOutput: 'false' })).toThrow(/must be true or false/);
   });
 
   it('holds increaseAllowance for the owner: increments under the cap could add up to any total', async () => {

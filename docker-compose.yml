@@ -6,7 +6,8 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      # Inside the container; the port mapping below still keeps it on localhost.
+      # Inside the container; the port mapping below still keeps it on localhost. Other containers
+      # can reach it, so every agent needs a token (holdfast token, or authTokenSha256 in its policy).
       HOST: 0.0.0.0
       DATABASE_PATH: /app/data/firewall.db
       POLICY_CONFIG_PATH: /app/config/policies.json

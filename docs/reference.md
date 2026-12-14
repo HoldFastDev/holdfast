@@ -13,6 +13,12 @@ Everything the firewall does, in detail. For an overview start with the [README]
 
 Batches (JSON arrays) are supported; each call is routed independently.
 
+Requests must be sent with `Content-Type: application/json` and without an `Origin` header (viem,
+ethers and the Holdfast SDK already do this). Anything else gets a 415 or a 403. A browser always
+sends `Origin`, and can't send JSON to another site without a CORS check Holdfast never grants, so
+no web page the owner visits can drive an agent, even one without a token, and DNS rebinding gets
+nowhere.
+
 ## Errors
 
 Every error the proxy generates is a standard JSON-RPC error with `code: -32000`:
@@ -104,7 +110,10 @@ The plan-level rules above apply across V4 and the other commands together.
 All USD math is fixed-point bigint and rounds valuations up. Approving zero is treated as a
 revocation and allowed. Approvals do not count toward the spend limits: they are bounded by
 `whitelistedSpenders` and `maxSingleApprovalUsd` instead, which is why `increaseAllowance`, whose
-total Holdfast can't see, is held.
+total Holdfast can't see, is held. An allowance lasts until it is spent or revoked (a Permit2
+allowance until its `expiration`), and the spender can use it without asking Holdfast again. So list
+only spenders that move the agent's tokens when the agent itself calls them, such as a swap router or
+Permit2, never an address someone else controls.
 
 ## Pre-execution simulation
 
@@ -195,7 +204,7 @@ fields:
 | `authTokenSha256` | none | sha256 of the agent's bearer token (`Authorization: Bearer …` / `X-Agent-Token`) |
 | `maxTxFeeUsd` | 50 | Cap on `gas × maxFeePerGas`; worst-case fee also counts as spend |
 | `maxSignatureLifetimeSec` | 3600 (an hour) | Permit / Permit2 / EIP-3009 deadlines must fall within this window, 60 to 2,592,000 seconds. A signed authorization can be redeemed later without passing Holdfast again, so every one must expire |
-| `enforceMinOutput` | off | Swap `amountOutMinimum` / `amountInMaximum` must be within `maxSlippageBps` of configured prices (blocks sandwichable swaps) |
+| `enforceMinOutput` | on | Swap `amountOutMinimum` / `amountInMaximum` must be within `maxSlippageBps` of configured prices (blocks sandwichable swaps) |
 | `uniswapV2Routers`, `uniswapV2Factory`, `uniswapV2PairInitCodeHash` | Ethereum V2 | V2 swap decoding and pair derivation |
 | `universalRouters` | none | Universal Routers whose `execute()` plans are decoded (see above) |
 | `uniswapV4PoolManager` | Ethereum's | Uniswap V4 PoolManager; without one, V4 swaps go to a human |

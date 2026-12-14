@@ -7,6 +7,7 @@ import type { ApprovalService } from './engine/approvalService.js';
 import { errorResponse } from './jsonrpc.js';
 import { errorMessage, log } from './logger.js';
 import type { RpcHandler } from './rpcHandler.js';
+import { agentRequestProblem } from './requestGuard.js';
 
 const AGENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const ADMIN_BODY_LIMIT = 16 * 1024;
@@ -75,6 +76,9 @@ export function createApp(deps: AppDeps): Hono {
       if (!AGENT_ID_PATTERN.test(agentId)) {
         return c.json(errorResponse(null, 'Invalid agentId: use 1-64 characters of [A-Za-z0-9_-]'), 400);
       }
+
+      const problem = agentRequestProblem((name) => c.req.header(name));
+      if (problem) return c.json(errorResponse(null, problem.message), problem.status);
 
       let body: unknown;
       try {

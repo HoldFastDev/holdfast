@@ -62,6 +62,8 @@ export interface Config {
   readonly adminTokenSha256: string | null;
   /** Behind a reverse proxy: take the client address from the last X-Forwarded-For entry. */
   readonly trustProxy: boolean;
+  /** Serve agents that have no token even when listening beyond this machine (off: refuse to start). */
+  readonly allowAgentsWithoutToken: boolean;
   /** Audit events older than this are deleted. */
   readonly auditRetentionDays: number;
   /** File of known scam addresses (any format with 0x addresses); null = none. */
@@ -120,6 +122,7 @@ export const config: Config = Object.freeze({
   databasePath: readOptional('DATABASE_PATH') ?? 'data/firewall.db',
   adminTokenSha256: readSha256('ADMIN_TOKEN_SHA256'),
   trustProxy: readBool('TRUST_PROXY'),
+  allowAgentsWithoutToken: readBool('ALLOW_AGENTS_WITHOUT_TOKEN'),
   auditRetentionDays: readInt('AUDIT_RETENTION_DAYS', 90, 1, 3650),
   denylistPath: readOptional('DENYLIST_PATH'),
   viewerTokenSha256: readSha256('VIEWER_TOKEN_SHA256'),

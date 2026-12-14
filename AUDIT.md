@@ -289,7 +289,7 @@ Holdfast can't decode fits only a task that names that contract and function. A 
 as good as the owner's reading of the text their wallet shows.
 
 
-## Outside review (v0.17.2)
+## Outside review and a review of defaults (v0.17.2, v0.17.3)
 
 An outside review in December 2026 read the documentation and this file and listed what it would
 attack first. Two of its findings held up against the code and are fixed:
@@ -309,3 +309,17 @@ a shared store exists (DEPLOY.md); contracts behind upgradeable proxies are trus
 re-simulation just before broadcast narrows but can't close the gap if the implementation changes
 in between; `allowedTypedDataPrimaryTypes` skips content checks by design and should only list types
 the owner trusts; owner-configured token prices are used as given.
+
+A review of every default and of what allowed actions add up to over time, done after that, found
+three more and fixed them:
+
+- **Swap floors weren't checked unless the owner turned it on.** With `enforceMinOutput` off, a
+  hijacked agent could sign a swap with no minimum output and sandwich it itself, taking most of its
+  value each time, bounded only by the daily limit. It is now on by default.
+- **A web page could drive an agent without a token.** The agent endpoint accepted any body type, so
+  any site the owner visited could send a cross-site `text/plain` POST to `127.0.0.1` with no
+  preflight. The endpoint now requires `application/json` and refuses any request with an `Origin`
+  header, which also stops DNS rebinding.
+- **A server could expose agents without tokens.** Listening on `0.0.0.0` (as in Docker) or behind a
+  proxy, an agent with no `authTokenSha256` could be driven by anyone who reached the port. Holdfast
+  now refuses to start in that case unless told the network is already restricted.

@@ -40,7 +40,9 @@ firewall.example.com {
 }
 ```
 
-and set `TRUST_PROXY=true` in `.env`, so login throttling sees real client addresses.
+and set `TRUST_PROXY=true` in `.env`, so login throttling sees real client addresses. Every agent
+needs a token then (`holdfast token`, or `authTokenSha256` in its policy): Holdfast refuses to start
+while an agent without one is reachable from the network, unless `ALLOW_AGENTS_WITHOUT_TOKEN=true`.
 
 Health checks:
 

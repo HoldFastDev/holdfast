@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.17.3
+
+- **Swap floors are checked by default.** `enforceMinOutput` is now on unless a policy sets it to
+  `false`. Without it, a hijacked agent could sign a swap that guarantees nothing back and sandwich
+  it for most of its value, up to the daily limit each day.
+- **Web pages can't reach the agent endpoint.** `/v1/rpc/<agent>` now needs `Content-Type:
+  application/json` and refuses requests that carry an `Origin` header. Before, any site the owner
+  visited could post to `127.0.0.1:8787` as a simple cross-site request and drive an agent that had
+  no token. viem, ethers and the Holdfast SDK already send the right header.
+- **Agents without a token are never exposed by accident.** Holdfast refuses to start when it
+  listens beyond this machine (or sits behind a proxy, `TRUST_PROXY`) while any agent has no token.
+  `ALLOW_AGENTS_WITHOUT_TOKEN=true` overrides it where a firewall already limits who can connect.
+
 ## 0.17.2
 
 - **Every signed authorization expires, within an hour by default.** `maxSignatureLifetimeSec` used

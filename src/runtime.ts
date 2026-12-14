@@ -27,6 +27,7 @@ import { SqliteMandateStore } from './store/mandateStore.js';
 import { MandateService } from './engine/mandateService.js';
 import { forwardToUpstream } from './upstream.js';
 import { VERSION } from './version.js';
+import { agentsOpenToTheNetwork } from './requestGuard.js';
 
 export interface Runtime {
   app: Hono;
@@ -35,6 +36,8 @@ export interface Runtime {
   db: Database;
   /** Proves remote signers (KMS, Turnkey) can sign for their agents. Call before serving. */
   verifySigners(): Promise<void>;
+  /** Agents that accept requests without a token. */
+  agentsWithoutToken(): string[];
   /** Stops background timers (audit pruning). */
   dispose(): void;
 }
@@ -186,6 +189,7 @@ export function buildRuntime(): Runtime {
     queue,
     db,
     verifySigners: () => verifyAgentSigners(signers),
+    agentsWithoutToken: () => agentsOpenToTheNetwork('0.0.0.0', policies.values()),
     dispose: () => clearInterval(pruneTimer),
   };
 }

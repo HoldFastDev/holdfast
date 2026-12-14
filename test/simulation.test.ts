@@ -59,6 +59,8 @@ function agentPolicy(overrides: Record<string, unknown> = {}): Record<string, un
     dailyLimitUsd: 2000,
     maxSlippageBps: 150,
     maxSingleTxUsd: 250,
+    // These suites test other rules with swaps that set no floor; the floor check has its own tests.
+    enforceMinOutput: false,
     ...overrides,
   };
 }
