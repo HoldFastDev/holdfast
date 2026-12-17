@@ -6,10 +6,11 @@ not a key: the key stays in Holdfast, and so does the decision about what gets s
 
 ## Before you start
 
-1. Holdfast is running for the agent: `npx -y @holdfastdev/holdfast init`, then `start`. See the
+These commands pin the developer preview. Use a disposable sandbox. Read the [migration guide](operations.md) before opening an existing ledger.
+
+1. Holdfast is running for the agent: `npx -y @holdfastdev/holdfast@0.18.0-rc.4 init`, then `start`. See the
    [README](../README.md#quick-start).
-2. The MCP server is on npm as `@holdfastdev/holdfast`, so `npx -y @holdfastdev/holdfast` runs it
-   with nothing else to install. From a checkout, `npm run build` and `node dist/mcp/stdio.js` work too.
+2. Run the stdio server with `npx -y @holdfastdev/holdfast@0.18.0-rc.4`. From a checkout, `npm run build` and `node dist/mcp/stdio.js` work too.
 
 The server reads two environment variables:
 
@@ -29,7 +30,7 @@ For your own agent:
 
 ```bash
 claude mcp add --env HOLDFAST_URL=http://127.0.0.1:8787/v1/rpc/my-agent --transport stdio holdfast \
-  -- npx -y @holdfastdev/holdfast
+  -- npx -y @holdfastdev/holdfast@0.18.0-rc.4
 ```
 
 `holdfast init` gives every agent a token: pass it as `--env HOLDFAST_TOKEN=…`. Add `--scope project` to share the setup
@@ -46,7 +47,7 @@ Clients configured with an `mcpServers` JSON file (Cursor's `.cursor/mcp.json`, 
   "mcpServers": {
     "holdfast": {
       "command": "npx",
-      "args": ["-y", "@holdfastdev/holdfast"],
+      "args": ["-y", "@holdfastdev/holdfast@0.18.0-rc.4"],
       "env": {
         "HOLDFAST_URL": "http://127.0.0.1:8787/v1/rpc/my-agent",
         "HOLDFAST_TOKEN": "…"
