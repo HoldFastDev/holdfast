@@ -179,7 +179,7 @@ export class ApprovalService {
       }
 
       // State may have moved while this waited for a human: re-simulate before broadcasting.
-      if (approval.revalidate) {
+      if (approval.revalidate && !approval.journaled) {
         let blocked: string | null;
         try {
           blocked = await approval.revalidate();
@@ -198,7 +198,7 @@ export class ApprovalService {
 
       // Count it before broadcasting so a concurrent request can't slip under the daily cap. Signed
       // payments and listings move money too, so they count like transactions.
-      if ((approval.txUsd ?? 0) > 0) {
+      if (!approval.journaled && (approval.txUsd ?? 0) > 0) {
         await this.deps.spend.recordApprovedSpend(approval.agentId, approval.txUsd ?? 0, approval.txHash ?? approval.approvalId);
       }
 
@@ -213,7 +213,7 @@ export class ApprovalService {
       let response: JsonRpcResponse | null = null;
       let failure: string | null = null;
       try {
-        response = await (approval.execute ? approval.execute() : this.deps.forward(approval.request));
+        response = await (approval.execute ? approval.execute({ id: approvalId, by, expiresAt: approval.expiresAt }) : this.deps.forward(approval.request));
         if ('error' in response) failure = response.error.message;
       } catch (err) {
         failure = errorMessage(err);
@@ -222,13 +222,14 @@ export class ApprovalService {
       if (failure !== null || response === null || !('result' in response)) {
         this.deps.queue.resolve(approvalId, 'failed', { resolvedBy: by, error: failure ?? 'no result from upstream' });
         log.error('approval.broadcast_failed', { approvalId, agentId: approval.agentId, reason: approval.error });
-        this.audit(approval, 'failed', 'Approved, but the node refused it', null);
+        this.audit(approval, 'failed', approval.journaled ? 'Approved, execution unconfirmed' : 'Approved, but the node refused it', null);
         await this.updateCard(approval);
-        return { ok: false, code: 'broadcast_failed', message: `Broadcast failed: ${approval.error}`, approval };
+        const label = approval.journaled ? 'Execution unconfirmed. Check history before retrying' : 'Broadcast failed';
+        return { ok: false, code: 'broadcast_failed', message: `${label}: ${approval.error}`, approval };
       }
 
       this.deps.queue.resolve(approvalId, 'broadcast', { resolvedBy: by, result: response.result });
-      log.info('approval.approved', { approvalId, agentId: approval.agentId, by, result: response.result });
+      log.info('approval.approved', { approvalId, agentId: approval.agentId, by, kind: approval.kind });
       this.audit(approval, 'broadcast', approval.kind === 'transaction' ? 'Owner approved: transaction sent' : 'Owner approved: signature returned', 'ALLOW');
       await this.updateCard(approval);
       return { ok: true, action: 'approved', approval, result: response.result };

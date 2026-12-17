@@ -69,6 +69,9 @@ export interface AdminDeps {
   breaker: CircuitBreaker;
   approvals: ApprovalService;
   history: ApprovalHistory;
+  cancelExecution?: (id: string) => boolean;
+  executions?: (before: number) => unknown[];
+  backlog?: () => unknown[];
   audit: AuditLog;
   assets: DashboardAssets | null;
   version: string;
@@ -396,6 +399,12 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
         if (route === '/events') return events(req);
         if (route === '/export') return exportActivity(req);
         if (route === '/stream') return stream(req);
+        if (route === '/executions' && deps.executions) {
+          if (role !== 'owner') return json(403, { error: 'owner access required' });
+          const before = Number(req.query.get('before') ?? Number.MAX_SAFE_INTEGER);
+          if (!Number.isSafeInteger(before) || before < 1) return json(400, { error: 'invalid execution cursor' });
+          return json(200, { executions: deps.executions(before), backlog: deps.backlog?.() });
+        }
         if (route === '/approvals') {
           return json(200, { pending: deps.approvals.listPending().map(approvalView), recent: deps.history.recent(30) });
         }
@@ -412,6 +421,12 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
         }
       }
       if (method === 'POST') {
+        const cancel = /^\/executions\/([0-9a-f-]{36})\/cancel$/.exec(route);
+        if (cancel && deps.cancelExecution) {
+          return deps.cancelExecution(cancel[1]!)
+            ? json(200, { id: cancel[1], status: 'cancelled' })
+            : json(409, { error: 'Execution is not eligible for pre-sign cancellation' });
+        }
         const approval = /^\/approvals\/([^/]+)\/(approve|reject)$/.exec(route);
         if (approval) return decide(approval[1]!, approval[2] as 'approve' | 'reject');
         const agent = /^\/agents\/([^/]+)\/(freeze|unfreeze)$/.exec(route);

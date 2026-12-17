@@ -1,3 +1,21 @@
+import type { MandateMatch } from './mandates.js';
+
+export interface OwnerDecision {
+  id: string;
+  by: string;
+  expiresAt: number;
+}
+
+export interface ManagedReservation {
+  instruction?: { key: string; digest: string };
+  approval?: OwnerDecision & { dailyOverride: boolean };
+  now: () => number;
+  wallet: string;
+  chainId: number;
+  nonce: number;
+  match: MandateMatch | null;
+}
+
 export const SPEND_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface SpendEntry {
@@ -38,7 +56,9 @@ export interface ReserveResult {
  * Micro-USD totals stay below 2^53 because only transactions under the soft limit are reserved.
  */
 export interface SpendStore {
-  /** Sum of entries with `at > nowMs - windowMs`. */
+  authorizeManaged?(agentId: string, entry: SpendEntry, limit: bigint, operation: ManagedReservation):
+    { totalUsd: bigint; executionId: string | null };
+  /** Window total, including older unresolved managed commitments when journaled. */
   getWindowTotal(agentId: string, nowMs: number, windowMs: number): Promise<bigint>;
   /** Atomically append `entry` only if the window total plus `entry.usd` stays within `limitUsd`. */
   reserve(agentId: string, entry: SpendEntry, limitUsd: bigint, windowMs: number): Promise<ReserveResult>;

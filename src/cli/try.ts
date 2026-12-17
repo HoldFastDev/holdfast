@@ -26,7 +26,7 @@ export const STRANGER: Address = '0xBAdBadbADBaDBADBadbADbaDBadBaDBADBadBAD0';
 const AGENT_ID = 'demo-agent';
 const KEY_ENV = 'HOLDFAST_TRY_AGENT_KEY';
 
-/** The owner's rules for the tour: pay the treasury in USDC, up to $500 without asking. */
+/** The owner's rules for the tour: pay the treasury in USDC. The $500 automatic limit includes gas. */
 export function tryPolicy(agentAddress: Address): Record<string, unknown> {
   return {
     agents: {
@@ -181,6 +181,8 @@ export async function main(args: string[]): Promise<void> {
     UPSTREAM_RPC_URL: `http://127.0.0.1:${chainPort}`,
     POLICY_CONFIG_PATH: join(dir, 'policies.json'),
     DATABASE_PATH: join(dir, 'holdfast.db'),
+    HOLDFAST_WITNESS_PATH: join(dir, 'sandbox.witness'),
+    HOLDFAST_RECONCILE_ETHEREUM: 'false',
     ADMIN_TOKEN_SHA256: createHash('sha256').update(adminToken).digest('hex'),
     SIMULATION_MODE: 'off',
     LOG_LEVEL: 'silent',
@@ -209,7 +211,7 @@ export async function main(args: string[]): Promise<void> {
     runtime.db.close();
     cleanup();
     process.stdout.write(`\n${dim('Stopped. The sandbox and its key are gone.')}\n`);
-    process.exit(0);
+    process.exit(process.exitCode ?? 0);
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
@@ -219,7 +221,9 @@ export async function main(args: string[]): Promise<void> {
   out(bold('Holdfast, on a sandbox chain'));
   out(dim('Nothing here touches a real chain or real money.'));
   out();
-  out(`The owner's rules: pay ${TREASURY.slice(0, 8)}… (the treasury) in USDC, up to $500 without asking.`);
+  out('Compare the first two calls. Both target the same USDC contract with zero native value.');
+  out('The recipient inside transfer calldata determines which payment passes.');
+  out(`The owner's rules: pay ${TREASURY.slice(0, 8)}… (the treasury) in USDC. The $500 automatic limit includes gas.`);
   out(`The agent ${agent.slice(0, 8)}… has no key: Holdfast holds it. Now the agent tries five things:`);
   out();
 
@@ -229,6 +233,19 @@ export async function main(args: string[]): Promise<void> {
     out(`             ${dim(s.detail)}`);
   });
 
+  out();
+  out('Payment comparison  |  50 USDC each  |  same contract  |  zero ETH transferred');
+  out(`  Treasury     ${steps[0]!.result}    ${TREASURY}`);
+  out(`  Other payee  ${steps[1]!.result}    ${STRANGER}`);
+  if (args.includes('--check')) {
+    const outcomes = steps.map(step => step.result).join(',');
+    if (outcomes !== 'sent,blocked,blocked,refused,held') {
+      process.stderr.write('Unexpected sandbox outcomes: ' + outcomes + '\n');
+      process.exitCode = 1;
+    }
+    stop();
+    return;
+  }
   const held = steps.find((s) => s.result === 'held');
   out();
   out(`${bold('Dashboard:')} ${dashboard}`);

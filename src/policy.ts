@@ -1,4 +1,4 @@
-import type { DecodedTransaction } from './interceptors/sendRawTransaction.js';
+import type { DecodedTransaction, PreparedTransaction } from './interceptors/sendRawTransaction.js';
 import type { DecodedTypedData } from './interceptors/signTypedData.js';
 import type { JsonRpcId } from './jsonrpc.js';
 
@@ -16,6 +16,6 @@ interface InterceptContext {
 }
 
 /** Everything the policy engine sees for one intercepted call. Narrow on `kind`. */
-export type InterceptedRequest = InterceptContext & (DecodedTransaction | DecodedTypedData);
+export type InterceptedRequest = InterceptContext & (DecodedTransaction | PreparedTransaction | DecodedTypedData);
 
 export type { PolicyResult, SimulationSummaryEntry, Verdict } from './engine/policyEngine.js';

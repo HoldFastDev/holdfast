@@ -39,6 +39,8 @@ describe('database', () => {
   it('upgrades a database from an earlier version and keeps its data', () => {
     const path = freshFile();
     const db = openDatabase(path);
+    db.exec('DROP INDEX spend_totals');
+    db.exec('DROP TABLE executions');
     db.exec('DROP TABLE mandates');
     db.exec('DELETE FROM schema_version WHERE version > 1');
     new AuditLog(db).record({ agentId: AGENT, type: 'policy', title: 'written by 0.13' });
@@ -201,6 +203,8 @@ describe('approval history', () => {
     };
     const { approval: done } = queue.hold({ ...base, dedupeKey: 'one' });
     const { approval: open } = queue.hold({ ...base, dedupeKey: 'two' });
+    const { approval: processing } = queue.hold({ ...base, dedupeKey: 'three' });
+    queue.claim(processing.approvalId);
     queue.claim(done.approvalId);
     queue.resolve(done.approvalId, 'broadcast', { resolvedBy: 'dashboard:owner', result: '0xabc' });
     expect(history.recent().find((r) => r.approvalId === done.approvalId)).toMatchObject({ status: 'broadcast', resolvedBy: 'dashboard:owner', result: '0xabc' });
@@ -210,7 +214,11 @@ describe('approval history', () => {
     // The process dies with `open` still pending: it must never come back as approvable.
     db = openDatabase(path);
     const after = new ApprovalHistory(db);
-    expect(after.closeInterrupted()).toBe(1);
+    expect(after.closeInterrupted()).toBe(2);
+    expect(after.closeInterrupted()).toBe(0);
+    expect(after.recent().find((r) => r.approvalId === processing.approvalId)).toMatchObject({
+      status: 'expired', error: expect.stringContaining('outcome unknown'),
+    });
     expect(after.recent().find((r) => r.approvalId === open.approvalId)).toMatchObject({ status: 'expired', resolvedBy: 'system' });
     expect(after.recent().find((r) => r.approvalId === done.approvalId)).toMatchObject({ status: 'broadcast' });
     db.close();

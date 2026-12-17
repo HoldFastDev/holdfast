@@ -21,7 +21,9 @@ import { loadDenylist } from './engine/threats.js';
 import { createPolicyEditor } from './admin/policyEditor.js';
 import { ManagedSigning } from './signer/managed.js';
 import { AuditLog } from './store/auditLog.js';
-import { openDatabase, type Database } from './store/sqlite.js';
+import { ethereumReconciler } from './store/ethereumSettlement.js';
+import type { Database } from './store/sqlite.js';
+import { openAuthority } from './store/continuity.js';
 import { ApprovalHistory, SqliteCircuitBreaker, SqliteSpendStore } from './store/stores.js';
 import { SqliteMandateStore } from './store/mandateStore.js';
 import { MandateService } from './engine/mandateService.js';
@@ -54,11 +56,12 @@ export function buildRuntime(): Runtime {
   });
 
   // Durable state: spend ledger, kill switch, audit trail, approval history.
-  const db = openDatabase(config.databasePath);
+  const { db, closeWitness } = openAuthority(config.databasePath,
+    process.env.HOLDFAST_WITNESS_PATH ?? config.databasePath + '.witness');
   const audit = new AuditLog(db);
   const history = new ApprovalHistory(db);
   const interrupted = history.closeInterrupted();
-  if (interrupted > 0) log.warn('approvals.interrupted_by_restart', { count: interrupted, note: 'recorded as expired; nothing was broadcast' });
+  if (interrupted > 0) log.warn('approvals.interrupted_by_restart', { count: interrupted, note: 'recorded as expired. Verify execution outcomes before retrying.' });
   log.info('store.opened', { path: config.databasePath });
   const pruneAudit = (): void => {
     const removed = audit.prune(config.auditRetentionDays);
@@ -71,7 +74,11 @@ export function buildRuntime(): Runtime {
   const simulator = createSimulationProvider(config.simulation);
   log.info('simulation.mode', { mode: config.simulation.mode });
 
-  const spendStore = new SqliteSpendStore(db);
+  const fileBreaker = config.circuitBreakerFile ? new FileCircuitBreaker(config.circuitBreakerFile) : undefined;
+  if (fileBreaker && db.prepare('SELECT 1 FROM freezes LIMIT 1').get()) {
+    throw new Error('SQLite freezes remain active. Review them in database mode before switching to file mode.');
+  }
+  const spendStore = new SqliteSpendStore(db, fileBreaker?.frozenNow.bind(fileBreaker));
   // A configured denylist that can't be read stops startup (fail closed).
   const threats = config.denylistPath ? loadDenylist(config.denylistPath, basename(config.denylistPath)) : undefined;
   if (threats) log.info('threats.loaded', { source: threats.source, addresses: threats.denylist.size });
@@ -85,7 +92,7 @@ export function buildRuntime(): Runtime {
   });
 
   // CIRCUIT_BREAKER_FILE is still honoured; otherwise frozen agents live in the database.
-  const breaker: CircuitBreaker = config.circuitBreakerFile ? new FileCircuitBreaker(config.circuitBreakerFile) : new SqliteCircuitBreaker(db);
+  const breaker: CircuitBreaker = fileBreaker ?? new SqliteCircuitBreaker(db);
   log.info('circuit_breaker.mode', { store: config.circuitBreakerFile ? 'file' : 'database' });
 
   const ownerIdFor = (agentId: string): string | null => {
@@ -117,6 +124,9 @@ export function buildRuntime(): Runtime {
 
   const authenticate = createAgentAuthenticator(policies);
   const rpc = createRpcHandler({
+    journal: spendStore,
+    hasAgentToken: id => Boolean(policies.get(id)?.authTokenSha256),
+    authorizeHeld: engine.authorizeHeld.bind(engine),
     evaluatePolicy: (request) => engine.evaluate(request),
     forward: forwardToUpstream,
     breaker,
@@ -158,6 +168,9 @@ export function buildRuntime(): Runtime {
     breaker,
     approvals,
     history,
+    cancelExecution: id => spendStore.cancelBeforeSign(id),
+    executions: before => spendStore.executionHistory(before),
+    backlog: () => spendStore.backlog(config.reconcileEthereum),
     audit,
     assets: loadDashboardAssets(),
     version: VERSION,
@@ -183,6 +196,36 @@ export function buildRuntime(): Runtime {
     return { ok: Object.values(checks).every((v) => v === 'ok'), checks };
   };
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const shutdown = new AbortController();
+  const chains = [...new Set([...signers.keys()].map(id => policies.get(id)!.chainId))];
+  for (const chainId of chains) {
+    if (chainId !== 1 || !config.reconcileEthereum) {
+      log.warn('settlement.retain_only', { chainId, reason: chainId === 1 ? 'disabled' : 'unsupported_chain' });
+    }
+  }
+  log.info('settlement.backlog', { groups: spendStore.backlog(config.reconcileEthereum) });
+  if (config.reconcileEthereum) {
+    const reconcile = ethereumReconciler(db, spendStore, forwardToUpstream, shutdown.signal);
+    let failures = 0;
+    const tick = async () => {
+      let delay = 15000;
+      try {
+        const status = await reconcile();
+        failures = 0;
+        if (status !== 'idle') delay = 3000;
+        if (status === 'recorded') log.info('settlement.recorded', { chainId: 1 });
+      } catch {
+        failures = Math.min(failures + 1, 5);
+        delay = 15000 * 2 ** (failures - 1);
+        if (!shutdown.signal.aborted) log.warn('settlement.unresolved', { chainId: 1, retryAfterMs: delay });
+      } finally {
+        if (!shutdown.signal.aborted) timer = setTimeout(tick, delay).unref();
+      }
+    };
+    timer = setTimeout(tick, 15000).unref();
+  }
+
   return {
     app: createApp({ rpc, approvals, maxBodyBytes: config.maxBodyBytes, authenticate, admin, readiness, trustProxy: config.trustProxy, version: VERSION }),
     telegram,
@@ -190,6 +233,11 @@ export function buildRuntime(): Runtime {
     db,
     verifySigners: () => verifyAgentSigners(signers),
     agentsWithoutToken: () => agentsOpenToTheNetwork('0.0.0.0', policies.values()),
-    dispose: () => clearInterval(pruneTimer),
+    dispose: () => {
+      shutdown.abort();
+      closeWitness();
+      clearTimeout(timer);
+      clearInterval(pruneTimer);
+    },
   };
 }

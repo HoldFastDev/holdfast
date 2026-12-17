@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.0-rc.4 (developer preview)
+
+Managed transactions reserve exposure before signing. A request can carry a business idempotency key. A pre-sign cancellation keeps the instruction identity and task use. Uncertain signing or delivery keeps the commitment open.
+
+A separate SQLite witness detects a stale ledger across covered financial changes. Startup checks required triggers. Financial writes check the identity of both databases and both WALs. Losing or rolling back both stores defeats continuity. Follow the [offline migration procedure](docs/operations.md) before starting on existing data.
+
+Managed requests with unresolved exposure, including a collection-wide NFT grant, can no longer be signed through owner review. Eligible priced exceptions still support approval. Sign-in requests still require expiry.
+
+Use disposable assets. Automatic settlement evidence is limited to supported Ethereum mainnet transactions. The local Safe experiment is outside the package.
+
 ## 0.17.4
 
 An independent review of the code found these, all fixed with tests:

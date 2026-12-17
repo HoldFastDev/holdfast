@@ -50,8 +50,10 @@ export class SqliteMandateStore implements MandateStore {
   }
 
   add(m: Mandate): void {
-    if (this.getStmt.get(m.id)) throw new MandateError(`id: a mandate "${m.id}" already exists`);
-    this.insertStmt.run(m.id, m.agentId, toJson(m), JSON.stringify(m.actions.map(() => '0')), m.expiresAt, m.createdAt);
+    transaction(this.db, () => {
+      if (this.getStmt.get(m.id)) throw new MandateError(`id: a mandate "${m.id}" already exists`);
+      this.insertStmt.run(m.id, m.agentId, toJson(m), JSON.stringify(m.actions.map(() => '0')), m.expiresAt, m.createdAt);
+    });
   }
 
   get(id: string): MandateState | undefined {
@@ -69,16 +71,19 @@ export class SqliteMandateStore implements MandateStore {
   }
 
   revoke(agentId: string, id: string): boolean {
-    return Number(this.revokeStmt.run(id, agentId).changes) > 0;
+    return transaction(this.db, () => Number(this.revokeStmt.run(id, agentId).changes) > 0);
   }
 
   consume(id: string, spent: readonly bigint[], usd: bigint, now: number): boolean {
-    return transaction(this.db, () => {
-      const s = this.get(id);
-      if (!s || !isLive(s, now) || !fits(s, spent, usd)) return false;
-      const total = s.usage.spent.map((v, i) => (v + (spent[i] ?? 0n)).toString());
-      this.useStmt.run(s.usage.usd + usd, JSON.stringify(total), id);
-      return true;
-    });
+    return transaction(this.db, () => this.consumeLocked(id, spent, usd, now));
+  }
+
+  consumeLocked(id: string, spent: readonly bigint[], usd: bigint, now: number, agentId?: string): boolean {
+    if (this.db.isTransaction === false) throw new Error('Mandate consumption requires a transaction');
+    const s = this.get(id);
+    if (!s || (agentId !== undefined && s.mandate.agentId !== agentId) || !isLive(s, now) || !fits(s, spent, usd)) return false;
+    const total = s.usage.spent.map((v, i) => (v + (spent[i] ?? 0n)).toString());
+    this.useStmt.run(s.usage.usd + usd, JSON.stringify(total), id);
+    return true;
   }
 }

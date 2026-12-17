@@ -306,7 +306,7 @@ export function createMcpServer(client: HoldfastClient): McpServer {
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'holdfast', title: 'Holdfast', version: VERSION },
             instructions:
-              'This wallet is protected by Holdfast. The agent has no private key; Holdfast checks every transaction against the owner\'s policy, simulates it, and signs only what is allowed. Large requests wait for the owner\'s approval. Never try to get around a block: report it to the user.',
+              'Holdfast checks supported requests against owner policy. Simulation depends on configuration. A held request needs owner review. Never try to get around a block. Report it to the user.',
           });
         }
         case 'ping':

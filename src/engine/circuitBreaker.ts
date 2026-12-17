@@ -27,6 +27,10 @@ export class InMemoryCircuitBreaker implements CircuitBreaker {
 
   constructor(private readonly now: () => number = Date.now) {}
 
+  frozenNow(agentId: string): boolean {
+    return this.records.has(agentId);
+  }
+
   isFrozen(agentId: string): Promise<FreezeRecord | null> {
     return Promise.resolve(this.records.get(agentId) ?? null);
   }
@@ -41,9 +45,16 @@ export class InMemoryCircuitBreaker implements CircuitBreaker {
   }
 
   unfreeze(agentId: string): Promise<boolean> {
-    const existed = this.records.delete(agentId);
-    if (existed) this.persist();
-    return Promise.resolve(existed);
+    const record = this.records.get(agentId);
+    if (!record) return Promise.resolve(false);
+    this.records.delete(agentId);
+    try {
+      this.persist();
+    } catch (error) {
+      this.records.set(agentId, record);
+      throw error;
+    }
+    return Promise.resolve(true);
   }
 
   list(): Promise<FreezeRecord[]> {

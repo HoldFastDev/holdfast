@@ -32,7 +32,8 @@ import { addressKey, type AddressKey, type AgentPolicy, type PolicyConfig } from
 import { InMemoryMandateStore, matchMandates, summarizeEffects, type Effect, type MandateMatch, type MandateStore } from './mandates.js';
 import { assessSimulation, type SimulationAssessment } from './simulationPolicy.js';
 import { SimulationUnavailableError, type SimulationProvider } from './simulator.js';
-import { InMemorySpendStore, SPEND_WINDOW_MS, type SpendStore } from './spendStore.js';
+import { isDeepStrictEqual } from 'node:util';
+import { type OwnerDecision, InMemorySpendStore, SPEND_WINDOW_MS, type SpendStore } from './spendStore.js';
 import { counterpartiesOf, EMPTY_THREAT_INTEL, LOOKALIKE_CHARS, lookalikeOf, trustedAddresses, type ThreatIntel } from './threats.js';
 import { validateTypedDataSchema } from './typedDataSchema.js';
 import type { Finding, RuleId, SimulationReport, SimulationSummaryEntry, Verdict } from './types.js';
@@ -45,6 +46,8 @@ export type { Finding, RuleId, SimulationReport, SimulationSummaryEntry, Verdict
 // ───────────────────────────── public types ─────────────────────────────
 
 export interface PolicyResult {
+  inspectionOnly?: boolean;
+  executionId?: string;
   verdict: Verdict;
   findings: Finding[];
   /** Decoded calls, e.g. ["router02.multicall", "router02.exactInputSingle"] or ["eip712:PermitSingle"]. */
@@ -80,6 +83,9 @@ export interface EngineTransaction {
   data: Hex;
   chainId: number | null;
   hash?: Hex;
+  reservationId?: string;
+  instruction?: { key: string; digest: string };
+  nonce?: number | null;
   /** legacy | eip2930 | eip1559 | eip4844 | eip7702 (from the signed envelope). */
   type?: string;
   gas?: bigint | null;
@@ -318,6 +324,14 @@ function describeAmount(amount: bigint): string {
 
 // ───────────────────────────── engine ─────────────────────────────
 
+interface HeldTerms {
+  dailyOverride: boolean;
+  policy: AgentPolicy;
+  usd: bigint;
+  task: string | null;
+  simulation: SimulationAssessment | null;
+}
+
 export class PolicyEngine {
   private readonly config: PolicyConfig;
   private readonly store: SpendStore;
@@ -365,13 +379,31 @@ export class PolicyEngine {
   private async settleMandate(result: PolicyResult, match: MandateMatch | null): Promise<PolicyResult> {
     if (!match) return result;
     const mandate = { id: match.state.mandate.id, task: match.state.mandate.task };
-    if (result.verdict !== 'ALLOW') return { ...result, mandate };
+    if (result.verdict !== 'ALLOW' || result.executionId) return { ...result, mandate };
     if (this.mandates.consume(match.state.mandate.id, match.spent, match.usd, this.now())) return { ...result, mandate };
     const finding: Finding = { rule: 'mandate', verdict: 'REJECT', message: `the task "${mandate.task}" was used up by another request` };
     return { ...result, verdict: 'REJECT', findings: [...result.findings, finding], mandate };
   }
 
+  private readonly held = new WeakMap<EngineTransaction, HeldTerms>();
+
+  async authorizeHeld(original: EngineTransaction, nonce: number, reservationId: string, owner: OwnerDecision): Promise<string> {
+    const prior = this.held.get(original);
+    this.held.delete(original);
+    if (!prior || prior.policy !== this.config.get(original.agentId)) throw new Error('Fresh policy review required');
+    const result = await this.evaluateRequest({ ...original, nonce, reservationId }, { prior, owner });
+    if (result.verdict !== 'ALLOW' || !result.executionId) throw new Error('Fresh authorization required');
+    return result.executionId;
+  }
+
   async evaluate(req: EngineRequest): Promise<PolicyResult> {
+    return this.evaluateRequest(req);
+  }
+
+  private async evaluateRequest(req: EngineRequest, approval?: {
+    prior: HeldTerms;
+    owner: OwnerDecision;
+  }): Promise<PolicyResult> {
     const policy = this.config.get(req.agentId);
     if (!policy) {
       return {
@@ -448,9 +480,31 @@ export class PolicyEngine {
         return this.finish(a, req.agentId, txUsd, undefined, sim);
       }
     }
-    if (a.needsReview || txUsd === null) return this.settleMandate(await this.finish(a, req.agentId, txUsd, undefined, sim), match);
+    if (a.needsReview || txUsd === null) {
+      if (req.reservationId && this.store.authorizeManaged) {
+        if (!a.blocked && !a.rejected) {
+          a.reject('intent', 'Inspection only. Managed signing requires priced effects and resolved checks. No approval is pending.');
+          const result = await this.finish(a, req.agentId, txUsd, undefined, sim);
+          return this.settleMandate({ ...result, inspectionOnly: true }, match);
+        }
+      }
+      return this.settleMandate(await this.finish(a, req.agentId, txUsd, undefined, sim), match);
+    }
 
-    return this.settleMandate(await this.applyLimits(a, req.agentId, policy, txUsd, req.hash ?? null, sim, match), match);
+    const task = match?.state.mandate.id ?? null;
+    if (approval && (approval.prior.usd !== txUsd || approval.prior.task !== task ||
+        !isDeepStrictEqual(approval.prior.simulation, sim))) {
+      throw new Error('Financial effects changed. Fresh approval required');
+    }
+    const decision = await this.applyLimits(a, req.agentId, policy, txUsd,
+      req.hash ?? req.reservationId ?? null, sim, match, req, approval ? { ...approval.owner, dailyOverride: approval.prior.dailyOverride } : undefined);
+    if (req.reservationId && decision.verdict === 'REQUIRE_HUMAN_APPROVAL' && this.store.authorizeManaged) {
+      this.held.set(req, {
+        policy, usd: txUsd, task, simulation: structuredClone(sim),
+        dailyOverride: decision.findings.some(f => f.rule === 'dailyLimit'),
+      });
+    }
+    return this.settleMandate(decision, match);
   }
 
   /** Rule 4: per-request soft limit and rolling 24h spend. */
@@ -463,14 +517,33 @@ export class PolicyEngine {
     sim: SimulationAssessment | null,
     /** The task the owner gave for this, if any: no soft-limit hold for what the task covers. */
     match: MandateMatch | null = null,
+    operation?: EngineTransaction,
+    approval?: OwnerDecision & { dailyOverride: boolean },
   ): Promise<PolicyResult> {
     const req = { agentId, hash: id };
     // A task covers what was decoded and matched; anything simulation found on top is not covered.
     const preapproved = match !== null && txUsd <= match.usd + a.feeMicro;
-    if (txUsd > policy.softLimitUsd && !preapproved) {
+    if (!approval && txUsd > policy.softLimitUsd && !preapproved) {
       const gas = a.feeMicro > 0n ? ` (incl. up to ${money(a.feeMicro)} gas)` : '';
       a.review('softLimit', `transaction value ${money(txUsd)}${gas} exceeds soft limit ${money(policy.softLimitUsd)}`);
+      if (operation?.reservationId && this.store.authorizeManaged) {
+        const total = await this.store.getWindowTotal(agentId, this.now(), SPEND_WINDOW_MS);
+        if (total + txUsd > policy.dailyLimitUsd) a.review('dailyLimit', 'This also exceeds the daily limit');
+        return this.finish(a, agentId, txUsd, total, sim);
+      }
       return this.finish(a, req.agentId, txUsd, undefined, sim);
+    }
+    if (operation?.reservationId && this.store.authorizeManaged) {
+      if (policy !== this.config.get(agentId)) throw new Error('Policy changed during evaluation');
+      if (operation.nonce == null || operation.chainId == null) throw new Error('Incomplete managed transaction');
+      const { totalUsd, executionId } = this.store.authorizeManaged(
+        agentId, { id: operation.reservationId, usd: txUsd, at: this.now() }, policy.dailyLimitUsd,
+        { ...(approval ? { approval } : {}), ...(operation.instruction ? { instruction: operation.instruction } : {}),
+          now: this.now, wallet: operation.from.toLowerCase(), chainId: operation.chainId, nonce: operation.nonce, match },
+      );
+      if (!executionId) a.review('dailyLimit', 'Rolling spend plus unresolved commitments exceeds the daily limit');
+      const result = await this.finish(a, agentId, txUsd, totalUsd, sim);
+      return executionId ? { ...result, executionId } : result;
     }
     if (txUsd === 0n) return this.finish(a, req.agentId, txUsd, undefined, sim);
 
@@ -962,7 +1035,7 @@ export class PolicyEngine {
         if (tp?.standard !== 'erc721') {
           return a.review('approval', `setApprovalForAll on ${show(collection)}, a collection with no configured value: every item it holds could be moved`);
         }
-        a.review('approval', `setApprovalForAll lets ${show(operator)} move every ${tp.symbol} the agent holds, not one item: the owner decides`);
+        a.review('approval', `setApprovalForAll lets ${show(operator)} move every ${tp.symbol} the agent holds, including future items`);
         return;
       }
       case 'transferFrom':
