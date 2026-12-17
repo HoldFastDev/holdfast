@@ -26,11 +26,11 @@ This detects ledger-only rollback across covered changes. It assumes trusted pat
 
 Managed transactions that exceed priced limits can enter the pending queue. The final operation uses the prepared destination, amount, calldata, chain and fee fields. The nonce is reassigned at approval and the policy, task, simulation and financial limits are checked again. A materially changed request needs fresh review. Repeated requests can refer to the original pending intent and retain its original fee terms. Hard denials cannot be approved.
 
-An unknown call, unpriced token, unresolved simulation finding, collection-wide grant, incremental allowance, borrowing or whole-balance route may lack a supported bound. The managed transaction is rejected. Inspect its activity entry for findings and a digest where available. There is no signing action on the entry. No new task use or commitment is created. An estimated amount cannot authorize unbounded risk. Existing commitments continue to count. These rules apply to journaled transactions. Typed-data approvals are a separate path.
+Inspection-only entries appear in activity with findings and a digest where available. They create no new task use or commitment. Existing commitments continue to count.
 
 Inspect GET /admin/api/executions with owner access. POST /admin/api/executions/{id}/cancel can release an eligible pre-sign reservation. The mandate remains consumed and the instruction key remains bound. Never infer cancellation from elapsed time or a missing provider response. Positive or legacy signing markers retain exposure. Other chains lack automatic finality verification.
 
-## What an owner can authorize
+### Decision examples
 
 | Request | Result under managed signing |
 | --- | --- |
