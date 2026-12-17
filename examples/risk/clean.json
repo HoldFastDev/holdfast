@@ -1,0 +1,10 @@
+{
+  "schema": "holdfast-risk/1",
+  "snapshot": "clean-treasury",
+  "complete": true,
+  "environment": "fixed-usd-closed-key",
+  "assetsUsd": "1000000",
+  "rights": [],
+  "agentDebtUsd": "0",
+  "hostDebtUsd": "0"
+}

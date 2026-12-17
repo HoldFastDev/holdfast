@@ -20,6 +20,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY dashboard ./dashboard
+COPY examples/risk ./examples/risk
 USER firewall
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \

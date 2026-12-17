@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0-rc.1 (candidate)
+
+The new offline `risk` command calculates conditional one-hour, one-day and seven-day loss ceilings from a supplied inventory. It distinguishes agent compromise, owner exceptions and host key control. Missing effect bounds produce unknown results. Signing and rolling-window accounting are unchanged. See [risk assumptions](docs/risk.md).
+
 ## 0.18.0-rc.4 (developer preview)
 
 Managed transactions reserve exposure before signing. A request can carry a business idempotency key. A pre-sign cancellation keeps the instruction identity and task use. Uncertain signing or delivery keeps the commitment open.

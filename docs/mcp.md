@@ -6,7 +6,7 @@ not a key: the key stays in Holdfast, and so does the decision about what gets s
 
 ## Before you start
 
-These commands pin the developer preview. Use a disposable sandbox. Read the [migration guide](operations.md) before opening an existing ledger.
+These commands pin the published 0.18.0-rc.4 preview. The risk calculator runs offline in the candidate CLI and is not an MCP tool. Use a disposable sandbox. Read the [migration guide](operations.md) before opening an existing ledger.
 
 1. Holdfast is running for the agent: `npx -y @holdfastdev/holdfast@0.18.0-rc.4 init`, then `start`. See the
    [README](../README.md#quick-start).

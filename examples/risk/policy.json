@@ -1,0 +1,13 @@
+{
+  "schema": "holdfast-risk/1",
+  "agents": [
+    {
+      "id": "demo-agent",
+      "dailyUsd": "5000"
+    }
+  ],
+  "sharedDailyUsd": "5000",
+  "newApprovalsUsd": "0",
+  "extraFeesUsd": "0",
+  "ownerExceptionsUsd": "1000"
+}

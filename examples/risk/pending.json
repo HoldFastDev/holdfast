@@ -1,0 +1,16 @@
+{
+  "schema": "holdfast-risk/1",
+  "snapshot": "pending-invoice",
+  "complete": true,
+  "environment": "fixed-usd-closed-key",
+  "assetsUsd": "1000000",
+  "rights": [
+    {
+      "id": "invoice-42",
+      "kind": "pending",
+      "grossUsd": "5000"
+    }
+  ],
+  "agentDebtUsd": "0",
+  "hostDebtUsd": "0"
+}
