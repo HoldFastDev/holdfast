@@ -226,7 +226,8 @@ describe('AWS KMS signer', () => {
     const signsBefore = k.calls.length;
     const drain = (await s.send({ to: USDC, data: SMALL.data.replace(TREASURY.slice(2).toLowerCase(), 'badbadbadbadbadbadbadbadbadbadbadbadbad0') })) as { error?: unknown };
     expect(drain).toHaveProperty('error');
-    expect(k.calls.length).toBe(signsBefore + 1); // evaluated on signed bytes, then refused: never broadcast
+    expect(signsBefore).toBe(1);
+    expect(k.calls.length).toBe(signsBefore); // rejection must not invoke KMS
     expect(s.chain.sent).toHaveLength(1);
   });
 });

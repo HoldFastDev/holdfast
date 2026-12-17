@@ -63,6 +63,8 @@ history.attach(queue);
 const managed = new ManagedSigning({ signers, chainIdFor: (id) => policies.get(id)?.chainId ?? 0, forward });
 const approvals = new ApprovalService({ queue, breaker, spend: engine, forward, notifier: null, ownerIdFor: () => null, audit });
 const rpc = createRpcHandler({
+  journal: spendStore,
+  authorizeHeld: engine.authorizeHeld.bind(engine),
   evaluatePolicy: (r) => engine.evaluate(r),
   forward,
   breaker,
@@ -82,7 +84,7 @@ const rpc = createRpcHandler({
   },
 });
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   const m = /^\/v1\/rpc\/([^/?]+)$/.exec(req.url ?? '');
   if (req.method !== 'POST' || !m) {
     res.writeHead(404).end();
@@ -100,7 +102,9 @@ createServer((req, res) => {
       res.writeHead(500).end(String(err));
     }
   });
-}).listen(port, () => {
+}).listen(port, '127.0.0.1', () => {
+  const address = server.address();
+  if (address && typeof address !== 'string') process.send?.(address.port);
   console.log(`bench server: http://localhost:${port}/v1/rpc/<agentId>  (${upstream ? `simulating on ${upstream}` : 'stub chain, no simulation'})`);
 });
 

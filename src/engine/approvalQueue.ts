@@ -56,7 +56,8 @@ export interface HoldInput {
    * Firewall-held key: signs and broadcasts on approval (nonce assigned then). When absent,
    * `request` (the agent's own signed call) is forwarded verbatim.
    */
-  execute?: () => Promise<JsonRpcResponse>;
+  execute?: (decision: import('./spendStore.js').OwnerDecision) => Promise<JsonRpcResponse>;
+  journaled?: boolean;
   /** Who signs: the agent's own key ('agent', default) or the firewall-held key ('firewall'). */
   signing?: 'agent' | 'firewall';
 }

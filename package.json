@@ -1,12 +1,13 @@
 {
   "name": "@holdfastdev/holdfast",
-  "version": "0.17.4",
+  "version": "0.18.0-rc.4",
   "mcpName": "io.github.HoldFastDev/holdfast",
-  "description": "Holdfast: the transaction firewall for AI agents that hold crypto. Decodes, simulates and policy-checks every transaction, holds the key, and asks the owner before anything large.",
+  "description": "Holdfast: decode supported agent transactions, apply owner policy and review priced limit exceptions before managed signing.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/HoldFastDev/holdfast.git"
   },
+  "bugs": "https://github.com/HoldFastDev/holdfast/issues",
   "homepage": "https://holdfastdev.github.io/holdfast/",
   "keywords": [
     "mcp",
@@ -66,11 +67,18 @@
   },
   "license": "FSL-1.1-ALv2",
   "files": [
-    "dist",
+    "dist/*.js",
+    "dist/*.d.ts",
+    "dist/{admin,cli,engine,interceptors,mcp,notifications,sdk,signer,store}/**/*.js",
+    "dist/{admin,cli,engine,interceptors,mcp,notifications,sdk,signer,store}/**/*.d.ts",
     "dashboard",
     "README.md",
     "LICENSE.md",
-    "docs"
+    "docs/operations.md",
+    "docs/reference.md",
+    "docs/mandates.md",
+    "docs/mcp.md",
+    "docs/compared.md"
   ],
   "publishConfig": {
     "access": "public"

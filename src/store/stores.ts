@@ -1,33 +1,190 @@
 import type { ApprovalQueue, PendingApproval } from '../engine/approvalQueue.js';
 import type { CircuitBreaker, FreezeRecord } from '../engine/circuitBreaker.js';
+import { randomUUID } from 'node:crypto';
+import { SqliteMandateStore } from './mandateStore.js';
+import { SPEND_WINDOW_MS, type ManagedReservation } from '../engine/spendStore.js';
 import type { ReserveResult, SpendEntry, SpendStore } from '../engine/spendStore.js';
 import { transaction, type Database } from './sqlite.js';
 
+// A snapshot cannot revoke a live worker's permission to begin signing.
+const signingEvidence = `CASE WHEN status!='authorized' THEN NULL
+  WHEN signing_at=0 THEN 'pre_sign'
+  WHEN typeof(signing_at)='integer' AND signing_at>0 THEN 'issuance_uncertain'
+  ELSE 'unknown' END`;
+
+// Legacy managed IDs have no execution row. Conservatively retain these too.
+const outstanding = `(spend.id GLOB 'managed:*' AND NOT EXISTS (
+  SELECT 1 FROM executions e WHERE e.agent_id=spend.agent_id AND e.reservation=spend.id
+    AND e.status IN ('success','reverted')))`;
+
 /** Rolling-window spend ledger. `reserve` is check-and-insert in one write transaction. */
 export class SqliteSpendStore implements SpendStore {
+  private readonly freezeStmt;
+  private readonly signingStmt;
+  private readonly priorStmt;
+  private readonly nonceStmt;
+  private readonly authorizeStmt;
+  private readonly dispatchStmt;
+  private readonly ackStmt;
   private readonly sumStmt;
   private readonly existsStmt;
   private readonly insertStmt;
   private readonly pruneStmt;
   private lastPrune = 0;
+  private readonly tasks: SqliteMandateStore;
 
-  constructor(private readonly db: Database) {
-    this.sumStmt = db.prepare('SELECT COALESCE(SUM(usd_micro), 0) AS total FROM spend WHERE agent_id = ? AND at > ?');
+  constructor(private readonly db: Database, private readonly fileFreeze?: (agentId: string) => boolean) {
+    this.signingStmt = db.prepare("UPDATE executions SET signing_at=? WHERE id=? AND agent_id=? AND reservation=? AND status='authorized' AND signing_at=0");
+    this.tasks = new SqliteMandateStore(db);
+    this.freezeStmt = db.prepare('SELECT 1 FROM freezes WHERE agent_id=?');
+    this.priorStmt = db.prepare('SELECT 1 FROM spend WHERE agent_id=? AND id=?');
+    this.nonceStmt = db.prepare("SELECT 1 FROM executions WHERE wallet=? AND chain_id=? AND nonce=? AND status!='cancelled'");
+    this.authorizeStmt = db.prepare(`INSERT INTO executions
+        (id,agent_id,reservation,wallet,chain_id,nonce,mandate_id,usd_micro,created_at,status,approval_id,approved_by,signing_at,instruction_key,instruction_digest,cancellation_enabled)
+        VALUES (?,?,?,?,?,?,?,?,?,'authorized',?,?,0,?,?,1)`);
+    this.dispatchStmt = db.prepare(`UPDATE executions SET expected_hash=?, status='submitting'
+      WHERE id=? AND reservation=? AND status='authorized' AND typeof(signing_at)='integer' AND signing_at>0`);
+    this.ackStmt = db.prepare("UPDATE executions SET status='submitted' WHERE id=? AND expected_hash=? AND status='submitting'");
+    // Keep the hot rolling range indexable. Only older rows need an execution lookup.
+    this.sumStmt = db.prepare(`SELECT COALESCE(SUM(usd_micro), 0) AS total FROM (
+      SELECT usd_micro FROM spend WHERE agent_id = ? AND at > ?
+      UNION ALL
+      SELECT usd_micro FROM spend WHERE agent_id = ? AND at <= ? AND ${outstanding}
+    )`);
     this.sumStmt.setReadBigInts(true);
-    this.existsStmt = db.prepare('SELECT 1 AS hit FROM spend WHERE agent_id = ? AND id = ? AND at > ?');
-    this.insertStmt = db.prepare('INSERT OR IGNORE INTO spend (agent_id, id, usd_micro, at) VALUES (?, ?, ?, ?)');
-    this.pruneStmt = db.prepare('DELETE FROM spend WHERE at < ?');
+    this.existsStmt = db.prepare(`SELECT 1 AS hit FROM spend WHERE agent_id = ? AND id = ? AND (at > ? OR ${outstanding})`);
+    this.insertStmt = db.prepare(`
+      INSERT INTO spend (agent_id, id, usd_micro, at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(agent_id, id) DO UPDATE SET usd_micro = excluded.usd_micro, at = excluded.at
+      WHERE spend.at <= ?
+    `);
+    this.pruneStmt = db.prepare(`DELETE FROM spend WHERE at < ? AND NOT ${outstanding}`);
+  }
+
+  authorizeManaged(agentId: string, entry: SpendEntry, limit: bigint, op: ManagedReservation) {
+    if (!entry.id.startsWith('managed:') || entry.usd < 0n) throw new Error('Expected a managed reservation');
+    return transaction(this.db, () => {
+      this.assertActive(agentId);
+      const now = op.now();
+      this.maybePrune(now);
+      const totalUsd = this.total(agentId, now - SPEND_WINDOW_MS);
+      this.assertNonceAvailable(op.wallet, op.chainId, op.nonce);
+      if (this.priorStmt.get(agentId, entry.id)) {
+        throw new Error('Existing managed commitment requires reconciliation');
+      }
+      if (op.approval && now >= op.approval.expiresAt) throw new Error('Owner decision expired');
+      if (!op.approval?.dailyOverride && totalUsd + entry.usd > limit) return { totalUsd, executionId: null };
+      const task = op.match?.state.mandate.id ?? null;
+      if (op.match && !this.tasks.consumeLocked(op.match.state.mandate.id, op.match.spent, op.match.usd, now, agentId)) {
+        throw new Error('Task no longer available');
+      }
+      this.insertStmt.run(agentId, entry.id, entry.usd, now, null);
+      const executionId = randomUUID();
+      this.authorizeStmt
+        .run(executionId, agentId, entry.id, op.wallet, op.chainId, op.nonce, task, entry.usd, now,
+          op.approval?.id ?? null, op.approval?.by ?? null, op.instruction?.key ?? null, op.instruction?.digest ?? null);
+      return { totalUsd: totalUsd + entry.usd, executionId };
+    });
+  }
+
+  assertActive(agentId: string): void {
+    if (this.freezeStmt.get(agentId) || this.fileFreeze?.(agentId)) throw new Error('Agent frozen');
+  }
+
+  beforeSign(agentId: string, id: string, reservation: string): void {
+    transaction(this.db, () => {
+      this.assertActive(agentId);
+      const now = Date.now();
+      if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Invalid signing time');
+      if (this.signingStmt.run(now, id, agentId, reservation).changes !== 1) throw new Error('Stale signing permission');
+    });
+  }
+
+  /** Owner only, on the authoritative live database. Mandates count authorizations. */
+  cancelBeforeSign(id: string): boolean {
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT status FROM executions WHERE id=?').get(id);
+      if (row?.status === 'cancelled') return true;
+      const changed = this.db.prepare(`UPDATE executions SET status='cancelled',cancelled_at=?
+        WHERE id=? AND status='authorized' AND signing_at=0 AND cancellation_enabled=1
+          AND expected_hash IS NULL AND block_hash IS NULL AND reservation GLOB 'managed:*'`).run(Date.now(), id);
+      if (changed.changes !== 1) return false;
+      // A retry must never delete the spend of a newly authorized replacement.
+      const released = this.db.prepare(`DELETE FROM spend WHERE (agent_id,id,usd_micro,at) =
+        (SELECT agent_id,reservation,usd_micro,created_at FROM executions WHERE id=?)`).run(id);
+      if (released.changes !== 1) throw new Error('Execution reservation mismatch');
+      return true;
+    });
+  }
+
+  instruction(agent: string, wallet: string, chain: number, key: string) {
+    return this.db.prepare(`SELECT id,status,instruction_digest FROM executions
+      WHERE agent_id=? AND wallet=? AND chain_id=? AND instruction_key=?`).get(agent, wallet, chain, key);
+  }
+
+  private assertNonceAvailable(wallet: string, chainId: number, nonce: number): void {
+    if (this.nonceStmt.get(wallet.toLowerCase(), chainId, nonce)) {
+      throw new Error('Existing managed commitment requires reconciliation');
+    }
+  }
+
+  beforeSubmit(id: string, reservation: string, hash: string): void {
+    transaction(this.db, () => {
+      if (this.dispatchStmt.run(hash, id, reservation).changes !== 1) throw new Error('Missing or stale authorization');
+    });
+  }
+
+  submitted(id: string, hash: string): void {
+    const update = this.ackStmt;
+    if (update.run(id, hash).changes !== 1) throw new Error('Submission state changed');
+  }
+
+  /** Internal only. Caller must independently verify canonical finality and fees. Never accept RPC receipts directly. */
+  recordFinalized(id: string, evidence: {
+    chainId: number; hash: string; blockHash: string; outcome: 'success' | 'reverted'; feeWei: bigint;
+    anchor?: string; height?: string; finalized?: string;
+  }): boolean {
+    if (!/^0x[0-9a-f]{64}$/.test(evidence.blockHash) || evidence.feeWei < 0n ||
+        !['success', 'reverted'].includes(evidence.outcome)) throw new Error('Invalid settlement evidence');
+    return transaction(this.db, () => {
+      const row = this.db.prepare('SELECT status,block_hash,fee_wei FROM executions WHERE id=? AND chain_id=? AND expected_hash=?')
+        .get(id, evidence.chainId, evidence.hash);
+      if (!row) throw new Error('Settlement identity mismatch');
+      const fee = evidence.feeWei.toString();
+      if (row.status === evidence.outcome && row.block_hash === evidence.blockHash && row.fee_wei === fee) return false;
+      if (row.status !== 'submitting' && row.status !== 'submitted') throw new Error('Conflicting settlement evidence');
+      this.db.prepare(`UPDATE executions SET status=?, block_hash=?, fee_wei=?, inclusion_height=?,
+        finalized_height=?, finalized_hash=?, observed_at=? WHERE id=?`)
+        .run(evidence.outcome, evidence.blockHash, fee, evidence.height ?? null, evidence.finalized ?? null,
+          evidence.anchor ?? null, Date.now(), id);
+      return true;
+    });
+  }
+
+  backlog(ethereumEnabled: boolean) {
+    return this.db.prepare(`SELECT chain_id,status,${signingEvidence} AS signing_evidence,COUNT(*) AS count,MIN(created_at) AS oldest_at,
+      CASE WHEN status='authorized' THEN 'no_hash' WHEN chain_id!=1 THEN 'unsupported_chain'
+        WHEN ?=0 THEN 'disabled' ELSE 'ethereum_rpc' END AS mode
+      FROM executions WHERE status IN ('authorized','submitting','submitted') GROUP BY chain_id,status,signing_evidence`)
+      .all(Number(ethereumEnabled));
+  }
+
+  executionHistory(before: number) {
+    return this.db.prepare(`SELECT rowid AS cursor,id,agent_id,wallet,chain_id,nonce,mandate_id,approval_id,
+      approved_by,created_at,status,cancelled_at,cancellation_enabled,signing_at,${signingEvidence} AS signing_evidence,CAST(usd_micro AS TEXT) AS reserved_micro_usd,expected_hash,
+      block_hash,fee_wei,inclusion_height,finalized_height,finalized_hash,observed_at
+      FROM executions WHERE rowid < ? ORDER BY rowid DESC LIMIT 50`).all(before);
   }
 
   private total(agentId: string, cutoff: number): bigint {
-    return (this.sumStmt.get(agentId, cutoff) as { total: bigint }).total;
+    return (this.sumStmt.get(agentId, cutoff, agentId, cutoff) as { total: bigint }).total;
   }
 
-  /** Entries older than a week are useless for any window we use; keep the table small. */
+  /** Prune old spend only when it is no longer outstanding. */
   private maybePrune(now: number): void {
     if (now - this.lastPrune < 60 * 60 * 1000) return;
+    this.pruneStmt.run(now - 7 * SPEND_WINDOW_MS);
     this.lastPrune = now;
-    this.pruneStmt.run(now - 7 * 24 * 60 * 60 * 1000);
   }
 
   getWindowTotal(agentId: string, nowMs: number, windowMs: number): Promise<bigint> {
@@ -36,19 +193,20 @@ export class SqliteSpendStore implements SpendStore {
 
   reserve(agentId: string, entry: SpendEntry, limitUsd: bigint, windowMs: number): Promise<ReserveResult> {
     const cutoff = entry.at - windowMs;
-    const result = transaction(this.db, (): ReserveResult => {
+    return Promise.resolve(transaction(this.db, (): ReserveResult => {
       const total = this.total(agentId, cutoff);
-      if (this.existsStmt.get(agentId, entry.id, cutoff)) return { accepted: true, totalUsd: total };
+      const duplicate = this.existsStmt.get(agentId, entry.id, cutoff);
+      this.maybePrune(entry.at);
+      if (duplicate) return { accepted: true, totalUsd: total };
       if (total + entry.usd > limitUsd) return { accepted: false, totalUsd: total };
-      this.insertStmt.run(agentId, entry.id, entry.usd, entry.at);
+      this.insertStmt.run(agentId, entry.id, entry.usd, entry.at, cutoff);
       return { accepted: true, totalUsd: total + entry.usd };
-    });
-    this.maybePrune(entry.at);
-    return Promise.resolve(result);
+    }));
   }
 
   record(agentId: string, entry: SpendEntry): Promise<void> {
-    this.insertStmt.run(agentId, entry.id, entry.usd, entry.at);
+    // No rolling cutoff for unconditional records. A null cutoff preserves the original on conflict.
+    transaction(this.db, () => this.insertStmt.run(agentId, entry.id, entry.usd, entry.at, null));
     return Promise.resolve();
   }
 }
@@ -70,14 +228,14 @@ export class SqliteCircuitBreaker implements CircuitBreaker {
   freeze(agentId: string, frozenBy: string, reason: string): Promise<FreezeRecord> {
     const record: FreezeRecord = { agentId, frozenAt: new Date(this.now()).toISOString(), frozenBy, reason };
     // Keep the first freeze: the original reason is the one the owner needs to see.
-    this.db
+    transaction(this.db, () => this.db
       .prepare('INSERT OR IGNORE INTO freezes (agent_id, frozen_at, frozen_by, reason) VALUES (?, ?, ?, ?)')
-      .run(agentId, record.frozenAt, frozenBy, reason);
+      .run(agentId, record.frozenAt, frozenBy, reason));
     return this.isFrozen(agentId).then((r) => r ?? record);
   }
 
   unfreeze(agentId: string): Promise<boolean> {
-    const res = this.db.prepare('DELETE FROM freezes WHERE agent_id = ?').run(agentId);
+    const res = transaction(this.db, () => this.db.prepare('DELETE FROM freezes WHERE agent_id = ?').run(agentId));
     return Promise.resolve(Number(res.changes) > 0);
   }
 
@@ -126,7 +284,7 @@ export class ApprovalHistory {
   closeInterrupted(now: number = Date.now()): number {
     const res = this.db
       .prepare(
-        `UPDATE approvals SET status = 'expired', resolved_at = ?, resolved_by = 'system', error = 'firewall restarted before a decision; nothing was broadcast'
+        `UPDATE approvals SET status = 'expired', resolved_at = ?, resolved_by = 'system', error = 'firewall restarted with approval open. Execution outcome unknown. Verify before retrying.'
          WHERE status IN ('pending', 'processing')`,
       )
       .run(now);

@@ -1,4 +1,5 @@
 import type { Address, Hex } from 'viem';
+import { keccak256 } from 'viem';
 import type { TypedDataPayload } from '../interceptors/signTypedData.js';
 import { RpcError, type JsonRpcErrorObject, type JsonRpcId, type JsonRpcRequest, type JsonRpcResponse, type JsonValue } from '../jsonrpc.js';
 import { errorMessage, log } from '../logger.js';
@@ -17,8 +18,8 @@ export interface ManagedSigningDeps {
 /**
  * Key isolation. For agents with a firewall-held key:
  *  - the agent sends *unsigned* eth_sendTransaction / eth_signTypedData_v4 requests;
- *  - the firewall fills gas and fees, assigns the nonce, signs, and the policy engine evaluates
- *    the exact signed bytes that will be broadcast;
+ *  - the firewall fills gas and fees and assigns the nonce before policy evaluation;
+ *  - the handler verifies the signed envelope against the authorized fields before broadcast;
  *  - nothing is signed for the outside world unless the verdict is ALLOW or the owner approved it.
  * Per-agent calls are serialised so concurrent requests can never reuse or skip a nonce.
  */
@@ -93,10 +94,14 @@ export class ManagedSigning {
       this.nextNonce.delete(agentId);
       throw err;
     }
+    if ('result' in response && (typeof response.result !== 'string' || response.result.toLowerCase() !== keccak256(raw))) {
+      this.nextNonce.delete(agentId);
+      throw new RpcError('Provider transaction hash mismatch. Submission outcome unknown.');
+    }
     if ('result' in response) this.nextNonce.set(agentId, nonce + 1);
     else {
       this.nextNonce.delete(agentId);
-      log.warn('signer.broadcast_refused', { agentId, nonce, reason: response.error.message });
+      log.warn('signer.submission_unconfirmed', { agentId, nonce, code: response.error.code });
     }
     return response;
   }

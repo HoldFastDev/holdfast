@@ -14,7 +14,7 @@ import {
   type Address,
   type Hex,
 } from 'viem';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ERC20_ABI } from '../src/engine/abis.js';
 import { ApprovalQueue } from '../src/engine/approvalQueue.js';
 import { ApprovalService } from '../src/engine/approvalService.js';
@@ -333,7 +333,7 @@ describe('eth_sendTransaction params', () => {
 // ═════════════════════════════ the managed flow ═════════════════════════════
 
 describe('key isolation: firewall-signed transactions', () => {
-  it('ALLOW: the firewall signs, and the policy saw exactly the bytes that were broadcast', async () => {
+  it('ALLOW: the policy saw the unsigned operation matching the broadcast envelope', async () => {
     const h = setup();
     h.chain.pending = 7;
     const res = await h.send(SMALL);
@@ -350,8 +350,33 @@ describe('key isolation: firewall-signed transactions', () => {
 
     expect(h.seen).toHaveLength(1);
     const evaluated = h.seen[0]!;
-    expect(evaluated.kind === 'transaction' && evaluated.hash).toBe(keccak256(raw));
+    expect(evaluated).not.toHaveProperty('raw');
+    expect(evaluated).not.toHaveProperty('hash');
+    expect(Object.isFrozen(evaluated)).toBe(true);
+    expect(evaluated).toMatchObject({
+      from: AGENT, type: tx.type, chainId: tx.chainId, nonce: tx.nonce, data: tx.data,
+      gas: tx.gas, value: tx.value ?? 0n, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
+    });
+    expect(evaluated.to?.toLowerCase()).toBe(tx.to?.toLowerCase());
     expect(evaluated.method).toBe('eth_sendTransaction');
+  });
+
+  it('calls the signer only after an allow decision and refuses a mismatched envelope', async () => {
+    const h = setup();
+    const evaluate = h.engine.evaluate.bind(h.engine);
+    let allowed = false;
+    vi.spyOn(h.engine, 'evaluate').mockImplementation(async request => {
+      const decision = await evaluate(request);
+      allowed = decision.verdict === 'ALLOW';
+      return decision;
+    });
+    const sign = h.managed.signTransaction.bind(h.managed);
+    vi.spyOn(h.managed, 'signTransaction').mockImplementationOnce(async (id, fields, nonce) => {
+      expect(allowed).toBe(true);
+      return sign(id, { ...fields, gas: fields.gas + 1n }, nonce);
+    });
+    expect(errorOf(await h.send(SMALL))?.message).toContain('differs');
+    expect(h.chain.sent).toHaveLength(0);
   });
 
   it('eth_accounts reports the firewall-held wallet; agents that sign for themselves get none', async () => {
@@ -363,7 +388,9 @@ describe('key isolation: firewall-signed transactions', () => {
 
   it('REJECT: nothing is signed for the outside world and no nonce is burned', async () => {
     const h = setup();
+    const sign = vi.spyOn(h.managed, 'signTransaction');
     const rejected = await h.send(DRAIN);
+    expect(sign).not.toHaveBeenCalled();
     expect(errorOf(rejected)?.data).toMatchObject({ verdict: 'REJECT' });
     expect(h.chain.rawCalls()).toHaveLength(0);
     expect(JSON.stringify(rejected)).not.toMatch(/0x02f8/); // no signed tx leaks in the error
@@ -374,7 +401,9 @@ describe('key isolation: firewall-signed transactions', () => {
 
   it('HOLD: nothing is broadcast until the owner approves; then it is signed with the current nonce', async () => {
     const h = setup();
+    const sign = vi.spyOn(h.managed, 'signTransaction');
     const held = await h.send(BIG);
+    expect(sign).not.toHaveBeenCalled();
     const err = errorOf(held)!;
     expect(err.code).toBe(HELD_FOR_APPROVAL_CODE);
     expect(h.chain.rawCalls()).toHaveLength(0);
@@ -392,6 +421,7 @@ describe('key isolation: firewall-signed transactions', () => {
     const outcome = await h.approvals.approve(approvalId, OWNER);
     expect(outcome.ok).toBe(true);
     expect(h.chain.sent).toHaveLength(2);
+    expect(sign).toHaveBeenCalledTimes(2);
     const approved = parseTransaction(h.chain.sent[1]!);
     expect(approved).toMatchObject({ nonce: 1, data: BIG.data });
     expect(approved.to?.toLowerCase()).toBe(USDC);

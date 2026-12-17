@@ -9,19 +9,25 @@
  *   holdfast start    run Holdfast from the folder init set up
  *   holdfast token    a new dashboard token for that setup
  */
+import { VERSION } from './version.js';
+
 const [command, ...rest] = process.argv.slice(2);
 
 const usage = `Usage: holdfast [command]
 
   (none), mcp   Run the MCP server over stdio. Needs HOLDFAST_URL (see docs/mcp.md).
-  try           A one-minute tour on a sandbox chain: no keys, no RPC URL, no real money.
+  try           Sandbox tour with a disposable wallet. Use --check for a noninteractive run.
   init          Set Holdfast up in this folder for one agent (init --help for options).
+  enroll-ledger <database> <witness>  Offline migration only. Read docs/operations.md first.
   start         Run Holdfast from the folder init set up.
   token         A new dashboard token for that setup (--viewer: a read-only one).
+  --version     Print the installed version.
   help          This text.
 `;
 
-if (command === undefined || command === 'mcp') {
+if (command === '--version' || command === '-v') {
+  console.log(VERSION);
+} else if (command === undefined || command === 'mcp') {
   await import('./mcp/stdio.js');
 } else if (command === 'try') {
   const { main } = await import('./cli/try.js');
@@ -29,6 +35,13 @@ if (command === undefined || command === 'mcp') {
 } else if (command === 'init') {
   const { main } = await import('./cli/init.js');
   await main(rest);
+} else if (command === 'enroll-ledger') {
+  if (rest.length !== 2) throw new Error(usage);
+  const { openAuthority } = await import('./store/continuity.js');
+  const authority = openAuthority(rest[0]!, rest[1]!, true);
+  authority.closeWitness();
+  authority.db.close();
+  process.stdout.write('Ledger enrolled. Retain the witness separately from database backups.\n');
 } else if (command === 'start') {
   const { main } = await import('./cli/start.js');
   await main(rest);

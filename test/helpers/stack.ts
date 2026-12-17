@@ -97,6 +97,9 @@ export const ASSETS: DashboardAssets = { html: '<!doctype html><script src="/das
 export function buildStack(
   opts: {
     db?: Database;
+    chain?: FakeChain;
+    fileBreaker?: import('../../src/engine/circuitBreaker.js').FileCircuitBreaker;
+    authenticate?: (id: string, token: string | null) => boolean;
     now?: () => number;
     tokenSha256?: string | null;
     policy?: Record<string, unknown>;
@@ -110,11 +113,11 @@ export function buildStack(
   const policyDocument = { agents: { 'agent-a': policy({ signer: { type: 'privateKeyEnv', env: 'UNUSED' }, ...opts.policy }), 'agent-b': policy() } };
   const config = parsePolicyConfig(policyDocument);
   if (opts.policyPath) writeFileSync(opts.policyPath, JSON.stringify(policyDocument, null, 2));
-  const chain = new FakeChain();
+  const chain = opts.chain ?? new FakeChain();
   const audit = new AuditLog(db, opts.now);
   const history = new ApprovalHistory(db);
-  const spendStore = new SqliteSpendStore(db);
-  const breaker = new SqliteCircuitBreaker(db);
+  const spendStore = new SqliteSpendStore(db, opts.fileBreaker?.frozenNow.bind(opts.fileBreaker));
+  const breaker = opts.fileBreaker ?? new SqliteCircuitBreaker(db);
   const mandateStore = new SqliteMandateStore(db);
   const engine = new PolicyEngine({ config, spendStore, mandates: mandateStore, ...(opts.now ? { now: opts.now } : {}), ...(opts.threats ? { threats: opts.threats } : {}) });
   const mandates = new MandateService({ store: mandateStore, policyFor: (id) => config.get(id), audit, ...(opts.now ? { now: opts.now } : {}) });
@@ -132,6 +135,9 @@ export function buildStack(
     audit,
   });
   const rpc = createRpcHandler({
+    journal: spendStore,
+    ...(opts.authenticate ? { authenticate: opts.authenticate, hasAgentToken: () => true } : {}),
+    authorizeHeld: engine.authorizeHeld.bind(engine),
     evaluatePolicy: (r) => engine.evaluate(r),
     forward: chain.forward,
     breaker,
@@ -165,6 +171,8 @@ export function buildStack(
     breaker,
     approvals,
     history,
+    cancelExecution: id => spendStore.cancelBeforeSign(id),
+    executions: before => spendStore.executionHistory(before),
     audit,
     assets: ASSETS,
     version: 'test',
@@ -197,7 +205,7 @@ export function buildStack(
     return { status: res.status, headers: res.headers, body: JSON.parse(String(res.body)) as Record<string, unknown> };
   };
 
-  return { policyDocument, config, db, chain, audit, history, spendStore, breaker, engine, queue, approvals, rpc, admin, send, call, request, adminJson, mandates, mandateStore };
+  return { policyDocument, config, db, managed, chain, audit, history, spendStore, breaker, engine, queue, approvals, rpc, admin, send, call, request, adminJson, mandates, mandateStore };
 }
 
 export function sha256Hex(s: string): string {

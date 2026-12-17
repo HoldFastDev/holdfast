@@ -84,6 +84,7 @@ export function formatResolution(a: PendingApproval): string {
         ? `✅ *Approved and broadcast*\n*Live tx:* ${code(String(a.result))}`
         : `✅ *Approved and signed*\n*Signature:* ${code(String(a.result))}`;
     case 'failed':
+      if (a.journaled) return 'Execution unconfirmed\\. Check execution history before retrying\\.';
       return `⚠️ *Approved, but the upstream refused it:* ${esc(a.error ?? 'unknown error')}`;
     case 'rejected':
       return `🛑 *Rejected\\.* Agent ${code(a.agentId)} is now *FROZEN*\\.\nSend ${code(`/unfreeze ${a.agentId}`)} to restore it\\.`;

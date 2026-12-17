@@ -1,11 +1,21 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
+.mcp.json
+.claude/
+*.db
+*.db-*
+*.sqlite*
+*.tgz
 *.log
 data/
 demo/policies.demo.json
 keys/
 *.keystore.json
+*.witness
+*.witness-*
 # The integrations are libraries: their lock files only pin test dependencies
 integrations/*/package-lock.json
 # The public challenge: its key, password and database

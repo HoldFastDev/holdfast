@@ -9,6 +9,8 @@ keys
 .git
 demo/policies.demo.json
 *.keystore.json
+*.witness
+*.witness-*
 .run.mts
 .preview.mts
 challenge-run

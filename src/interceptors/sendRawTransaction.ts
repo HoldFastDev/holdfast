@@ -38,6 +38,12 @@ export interface DecodedTransaction {
   raw: Hex;
 }
 
+export type PreparedTransaction = Omit<DecodedTransaction, 'hash' | 'raw'> & {
+  hash?: never;
+  reservationId: string;
+  instruction?: { key: string; digest: string };
+};
+
 const countOf = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
 
 /** Decodes the params of eth_sendRawTransaction: `[signedTransactionHex]`. */
@@ -86,7 +92,7 @@ export async function decodeRawTransaction(params: unknown): Promise<DecodedTran
 }
 
 /** Fields written to the log for an intercepted transaction (raw bytes omitted). */
-export function describeTransaction(tx: DecodedTransaction): Record<string, unknown> {
+export function describeTransaction(tx: DecodedTransaction | PreparedTransaction): Record<string, unknown> {
   return {
     hash: tx.hash,
     type: tx.type,

@@ -1,6 +1,7 @@
 /** The MCP server: protocol handshake, tool catalogue, and what the model is told for each outcome. */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { VERSION } from '../src/version.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ApprovalQueue } from '../src/engine/approvalQueue.js';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -218,7 +219,7 @@ describe('holdfast-mcp over stdio', () => {
     expect((byId.get(2)?.result as { tools: unknown[] }).tools).toHaveLength(9);
     expect(byId.get(3)?.result).toMatchObject({ isError: true });
     expect(JSON.stringify(byId.get(3))).toMatch(/unreachable/);
-    expect(stderr).toMatch(/\[holdfast-mcp\] v[\d.]+ ready/);
+    expect(stderr).toContain(`[holdfast-mcp] v${VERSION} ready`);
   });
 
   it('refuses to start without HOLDFAST_URL', async () => {

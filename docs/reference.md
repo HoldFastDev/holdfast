@@ -33,6 +33,8 @@ included in responses or logs.
 
 ## Policy engine
 
+**0.18 managed transaction scope.** REVIEW in the rule descriptions below describes a rule finding. The final verdict also applies accounting requirements. Unknown effects, unresolved simulation checks, incremental allowances, borrowing and collection-wide grants can require inspection without being eligible for execution. Managed transactions in that state return REJECT. Inspect the activity event for the operation digest, calls and findings. No pending approval, spend reservation or mandate use is created. A displayed price can be partial. Only fully priced limit exceptions can be held for managed signing. See [continuity and authority](operations.md).
+
 `src/engine/policyEngine.ts` decodes calldata against ERC-20, ERC-721, Permit2, Uniswap V3
 (SwapRouter + SwapRouter02), Uniswap V2, Universal Router, Seaport, Aave V3 and ERC-4626 ABIs with viem and returns `ALLOW`, `REJECT`,
 `REQUIRE_HUMAN_APPROVAL` or `BLOCK_CRITICAL`. Rules are loaded per agentId from `POLICY_CONFIG_PATH`
@@ -153,8 +155,7 @@ Provider-reported dollar values are ignored: valuation always uses the policy's 
 
 Source: `src/engine/approvalQueue.ts`, `src/engine/approvalService.ts`, `src/notifications/telegram.ts`.
 
-Only `REQUIRE_HUMAN_APPROVAL` is ever queued. `REJECT` and `BLOCK_CRITICAL` are final. A held
-request stores the signed raw tx (or the typed-data call), the tx hash and the simulated changes
+See [managed approval and recovery](operations.md) for the distinction between inspection and an executable hold. Only `REQUIRE_HUMAN_APPROVAL` is ever queued. `REJECT` and `BLOCK_CRITICAL` are final. A managed hold retains the original prepared fields and reassigns the nonce on approval. Other holds retain the signed raw transaction or typed-data call. Pending decisions last
 for exactly **5 minutes**. The agent gets:
 
 ```json
@@ -240,7 +241,7 @@ For a firewall-held agent:
 
 | Agent calls | Firewall does |
 | --- | --- |
-| `eth_sendTransaction` (unsigned: `to`, `data`, `value`, optional `gas` / EIP-1559 fees) | Fills gas (estimate + 20%) and fees (2 × base fee + tip), takes the next nonce, signs, and runs the policy on **the exact signed bytes** it will broadcast. Held requests are re-signed with the then-current nonce only if the owner approves. |
+| `eth_sendTransaction` (unsigned: `to`, `data`, `value`, optional `gas` / EIP-1559 fees) | Fills gas (estimate + 20%) and fees (2 × base fee + tip), evaluates the prepared transaction before signing, then checks the signed envelope and sender before broadcast. Held requests authorize fixed fields with the then-current nonce assigned only on owner approval. |
 | `eth_signTypedData_v4` | Evaluates, then signs locally if allowed or approved. |
 | `eth_accounts` | Returns the agent wallet. |
 | `eth_sendRawTransaction` | Refused: the agent has no key. |

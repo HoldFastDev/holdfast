@@ -516,7 +516,7 @@
     els.kpis.replaceChildren(
       kpi('Blocked in 24 hours', String(t.blocked + t.refused), t.blockedUsd > 0 ? `${compactUsd(t.blockedUsd)} stopped` : 'attacks and rule violations', t.blocked + t.refused > 0 ? 'bad' : ''),
       kpi('Waiting for you', String(o.pendingCount), `${t.held} held in 24 hours`, o.pendingCount > 0 ? 'warn' : ''),
-      kpi('Sent in 24 hours', String(t.allowed + t.approved), `${compactUsd(t.allowedUsd)}${t.approved > 0 ? `, ${t.approved} approved by you` : ''}`, ''),
+      kpi('Allowed or approved in 24 hours', String(t.allowed + t.approved), `${compactUsd(t.allowedUsd)}${t.approved > 0 ? `, ${t.approved} approved by you` : ''}`, ''),
       kpi('Agents', String(o.agents.length), frozen > 0 ? `${frozen} frozen` : 'all active', frozen > 0 ? 'alert-sub' : ''),
     );
     els.version.textContent = `v${o.version}`;
@@ -624,7 +624,7 @@
             h('span', { class: 'mono' }, short(a.address), copyButton(a.address)),
             a.managedKey ? h('span', { class: 'keytag' }, icon('key'), 'Key held by Holdfast') : h('span', { text: 'Agent-held key' }),
             h('span', { text: `Chain ${a.chainId}` }),
-            h('span', { text: `Last 24 hours: ${a.stats24h.blocked + a.stats24h.refused} blocked, ${a.stats24h.allowed + a.stats24h.approved} sent` }),
+            h('span', { text: `Last 24 hours: ${a.stats24h.blocked + a.stats24h.refused} blocked, ${a.stats24h.allowed + a.stats24h.approved} allowed or approved` }),
           ),
           a.frozen ? h('div', { class: 'frozen-note', text: freezeNote(a.frozen) }) : null,
           h('div', { class: 'spend' }, h('span', { text: `Spent today ${usd(a.spentTodayUsd)}` }), h('span', { text: `Daily limit ${usd(a.dailyLimitUsd)}` })),
@@ -826,7 +826,12 @@
     add('Agent', ev.agentId);
     add('Method', ev.method, true);
     add('Reason', ev.reason);
-    add('Value', ev.txUsd !== null ? usd(ev.txUsd) : null);
+    if (d.inspectionOnly === true) {
+      add('Review', 'Inspection only. No approval or signing action is available.');
+      add('Exposure', 'Unverified. Any displayed amount may be partial.');
+      add('Operation', d.operation, true, true);
+    }
+    add(d.inspectionOnly ? 'Known amount' : 'Value', ev.txUsd !== null ? usd(ev.txUsd) : null);
     add('Target', ev.target, true, true);
     add('From', d.from, true, true);
     add('Tx hash', ev.txHash, true, true);

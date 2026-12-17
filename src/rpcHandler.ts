@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { keccak256, parseTransaction, recoverTransactionAddress, serializeTransaction } from 'viem';
 import { ApprovalQueueFullError, type HoldInput } from './engine/approvalQueue.js';
 import type { MandateService } from './engine/mandateService.js';
 import type { ApprovalService } from './engine/approvalService.js';
@@ -61,6 +62,9 @@ export const MANAGED_KEY_MESSAGE = "This agent's key is held by the firewall: se
 export const MAX_INTERCEPTED_PER_BATCH = 1;
 
 export interface RpcHandlerDeps {
+  authorizeHeld?: import('./engine/policyEngine.js').PolicyEngine['authorizeHeld'];
+  journal?: Pick<import('./store/stores.js').SqliteSpendStore, 'beforeSubmit' | 'submitted' | 'beforeSign' | 'assertActive' | 'instruction'>;
+  hasAgentToken?: (agentId: string) => boolean;
   evaluatePolicy(request: InterceptedRequest): Promise<PolicyResult>;
   forward(request: JsonRpcRequest): Promise<JsonRpcResponse>;
   breaker: CircuitBreaker;
@@ -106,8 +110,8 @@ function auditTitle(intercepted: InterceptedRequest, result: PolicyResult): stri
 
 /** How a gated request is completed: forwarded verbatim (default) or signed by the firewall. */
 interface Completion {
-  forward: () => Promise<JsonRpcResponse>;
-  hold: Partial<Pick<HoldInput, 'dedupeKey' | 'txHash' | 'execute' | 'signing'>>;
+  forward: (executionId?: string) => Promise<JsonRpcResponse>;
+  hold: Partial<Pick<HoldInput, 'dedupeKey' | 'txHash' | 'execute' | 'signing' | 'journaled'>>;
 }
 
 export interface RpcHandler {
@@ -138,6 +142,9 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       approvalId: extra.approvalId ?? null,
       target: intercepted.to,
       detail: {
+        ...(result.inspectionOnly && 'reservationId' in intercepted ? {
+          inspectionOnly: true, operation: intercepted.reservationId, exposure: 'unverified',
+        } : {}),
         findings: result.findings.map((f) => ({ rule: f.rule, verdict: f.verdict, message: f.message })),
         calls: result.calls,
         simulationSummary: result.simulationSummary,
@@ -176,9 +183,9 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       chainId: intercepted.chainId,
       kind: intercepted.kind,
       request,
-      txHash: isTx ? intercepted.hash : null,
+      txHash: isTx ? intercepted.hash ?? null : null,
       dedupeKey: isTx
-        ? intercepted.hash
+        ? intercepted.hash ?? intercepted.reservationId
         : `typed:${intercepted.digest ?? createHash('sha256').update(JSON.stringify(intercepted.data)).digest('hex')}`,
       from: intercepted.from,
       target: intercepted.to,
@@ -265,9 +272,9 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
     log.info('policy.allowed', { ...base, ...summary });
     let response: JsonRpcResponse;
     try {
-      response = completion ? await completion.forward() : await deps.forward(request);
+      response = completion ? await completion.forward(result.executionId) : await deps.forward(request);
     } catch (err) {
-      auditDecision(intercepted, result, { outcome: { delivered: false, error: errorMessage(err) } });
+      auditDecision(intercepted, result, { outcome: { delivered: intercepted.kind === 'transaction' ? null : false, error: errorMessage(err) } });
       throw err;
     }
     log.info('intercept.forwarded', { ...base, upstreamError: 'error' in response ? response.error : null });
@@ -277,7 +284,7 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
         outcome: { delivered: true },
       });
     } else {
-      auditDecision(intercepted, result, { outcome: { delivered: false, error: response.error.message } });
+      auditDecision(intercepted, result, { outcome: { delivered: intercepted.kind === 'transaction' ? null : false, error: response.error.message } });
     }
     return response;
   }
@@ -287,46 +294,107 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
    * A held transaction is not kept signed: on approval it is re-signed with the then-current nonce.
    */
   /** Takes Holdfast's own `holdfast: { maxSpendUsd }` option off an eth_sendTransaction object. */
-  function splitHoldfastOptions(params: unknown): { params: unknown; maxSpendUsd?: number } {
+  function splitHoldfastOptions(params: unknown): { params: unknown; maxSpendUsd?: number; key?: string } {
     if (!Array.isArray(params) || typeof params[0] !== 'object' || params[0] === null || !('holdfast' in params[0])) return { params };
     const { holdfast, ...tx } = params[0] as Record<string, unknown>;
     const opts = (typeof holdfast === 'object' && holdfast !== null ? holdfast : {}) as Record<string, unknown>;
-    const extra = Object.keys(opts).filter((k) => k !== 'maxSpendUsd');
+    const extra = Object.keys(opts).filter((k) => k !== 'maxSpendUsd' && k !== 'idempotencyKey');
     if (extra.length > 0) throw new RpcError(`eth_sendTransaction: unsupported holdfast option "${extra[0]}"`, { field: 'holdfast' });
+    const key = opts.idempotencyKey;
+    if (key !== undefined && (typeof key !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(key))) {
+      throw new RpcError('Invalid holdfast.idempotencyKey');
+    }
     const max = opts.maxSpendUsd;
     if (max !== undefined && (typeof max !== 'number' || !Number.isFinite(max) || max < 0 || max > 1e12)) {
       throw new RpcError('eth_sendTransaction: holdfast.maxSpendUsd must be a non-negative number of dollars', { field: 'holdfast.maxSpendUsd' });
     }
-    return { params: [tx, ...params.slice(1)], ...(typeof max === 'number' ? { maxSpendUsd: max } : {}) };
+    return { params: [tx, ...params.slice(1)], ...(key ? { key } : {}), ...(typeof max === 'number' ? { maxSpendUsd: max } : {}) };
   }
 
   async function managedSend(m: ManagedSigning, request: JsonRpcRequest, agentId: string): Promise<JsonRpcResponse> {
-    const { params, maxSpendUsd } = splitHoldfastOptions(request.params);
-    const fields = await m.prepare(agentId, params);
-    return m.exclusive(agentId, async () => {
-      const nonce = await m.reserveNonce(agentId);
+    const { params, maxSpendUsd, key } = splitHoldfastOptions(request.params);
+    if (key && (!deps.journal || !deps.hasAgentToken?.(agentId) || !deps.authenticate)) {
+      throw new RpcError('Business idempotency requires authenticated journaled execution');
+    }
+    const fields = Object.freeze(await m.prepare(agentId, params));
+    const from = m.address(agentId);
+    const submit = async (nonce: number, executionId?: string, reservation?: string) => {
+      if (executionId && (!deps.journal || !reservation)) throw new RpcError('Execution journal unavailable');
+      if (executionId && reservation) deps.journal!.beforeSign(agentId, executionId, reservation);
       const raw = await m.signTransaction(agentId, fields, nonce);
-      const tx = await decodeTx([raw]);
-      const intercepted: InterceptedRequest = {
+      try {
+        const signed = parseTransaction(raw);
+        if (signed.type !== 'eip1559' || !signed.r || !signed.s || signed.yParity === undefined) {
+          throw new Error('Missing EIP-1559 signature');
+        }
+        const expected = serializeTransaction(
+          { type: 'eip1559', ...fields, nonce },
+          { r: signed.r, s: signed.s, yParity: signed.yParity },
+        );
+        const sender = await recoverTransactionAddress({ serializedTransaction: expected });
+        if (expected !== raw.toLowerCase() || sender.toLowerCase() !== from.toLowerCase()) {
+          throw new Error('Envelope mismatch');
+        }
+      } catch {
+        // Never propagate parser errors containing signer output.
+        throw new RpcError('Signed transaction differs from the authorized operation or is invalid');
+      }
+      const hash = keccak256(raw);
+      deps.journal?.assertActive(agentId);
+      if (executionId && reservation) deps.journal!.beforeSubmit(executionId, reservation, hash);
+      const response = await m.broadcast(agentId, request.id, raw, nonce);
+      if (executionId && 'result' in response) deps.journal!.submitted(executionId, hash);
+      return response;
+    };
+    return m.exclusive(agentId, async () => {
+      const instruction = key ? Object.freeze({
+        key: createHash('sha256').update(key).digest('hex'),
+        digest: createHash('sha256').update(JSON.stringify([
+          serializeTransaction({ type: 'eip1559', ...fields, nonce: 0 }), maxSpendUsd ?? null,
+        ])).digest('hex'),
+      }) : undefined;
+      if (instruction) {
+        const prior = deps.journal!.instruction(agentId, from.toLowerCase(), fields.chainId, instruction.key);
+        if (prior) throw new RpcError(prior.instruction_digest === instruction.digest
+          ? 'Instruction already authorized. Check execution status.' : 'Idempotency key conflicts with another operation',
+          { executionId: String(prior.id), status: String(prior.status) });
+      }
+      const nonce = await m.reserveNonce(agentId);
+      const digest = keccak256(serializeTransaction({ type: 'eip1559', ...fields, nonce }));
+      const intercepted: InterceptedRequest = Object.freeze({
         agentId,
         method: 'eth_sendTransaction',
         requestId: request.id,
-        ...tx,
+        ...fields,
+        ...(instruction ? { instruction } : {}),
+        kind: 'transaction',
+        type: 'eip1559',
+        from, nonce, gasPrice: null, authorizationCount: 0, blobCount: 0,
+        reservationId: `managed:${from.toLowerCase()}:${digest}`,
         ...(maxSpendUsd !== undefined ? { expectMaxSpendUsd: maxSpendUsd } : {}),
-      };
+      } as const);
       // An agent retrying the same intent gets the same approval, whatever fees were current.
-      const intent = JSON.stringify([fields.chainId, fields.to.toLowerCase(), fields.value.toString(), fields.data]);
+      const intent = JSON.stringify([fields.chainId, fields.to.toLowerCase(), fields.value.toString(), fields.data, instruction]);
       return gateAndForward(request, intercepted, {
-        forward: () => m.broadcast(agentId, request.id, raw, nonce),
+        forward: (id) => {
+          if (deps.journal && !id) throw new RpcError('Missing managed authorization');
+          return submit(nonce, id, intercepted.reservationId);
+        },
         hold: {
           dedupeKey: `managed-tx:${createHash('sha256').update(intent).digest('hex')}`,
           txHash: null,
           signing: 'firewall',
           // Exactly the approved fields; only the nonce is (re)assigned at broadcast time.
-          execute: () =>
+          journaled: !!deps.journal,
+          execute: (owner) =>
             m.exclusive(agentId, async () => {
               const n = await m.reserveNonce(agentId);
-              return m.broadcast(agentId, request.id, await m.signTransaction(agentId, fields, n), n);
+              if (!deps.journal) return submit(n);
+              if (!deps.authorizeHeld) throw new RpcError('Approval verification unavailable');
+              const next = keccak256(serializeTransaction({ type: 'eip1559', ...fields, nonce: n }));
+              const reservation = `managed:${from.toLowerCase()}:${next}`;
+              const id = await deps.authorizeHeld(intercepted, n, reservation, owner);
+              return submit(n, id, reservation);
             }),
         },
       });
@@ -335,7 +403,10 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
 
   async function managedSignTypedData(m: ManagedSigning, request: JsonRpcRequest, agentId: string): Promise<JsonRpcResponse> {
     const typedData = decodeTyped(request.params);
-    const sign = async (): Promise<JsonRpcResponse> => ({ jsonrpc: '2.0', id: request.id, result: await m.signTypedData(agentId, typedData.data) });
+    const sign = async (): Promise<JsonRpcResponse> => {
+      deps.journal?.assertActive(agentId);
+      return { jsonrpc: '2.0', id: request.id, result: await m.signTypedData(agentId, typedData.data) };
+    };
     return gateAndForward(
       request,
       { agentId, method: 'eth_signTypedData_v4', requestId: request.id, ...typedData },
@@ -350,6 +421,7 @@ export function createRpcHandler(deps: RpcHandlerDeps): RpcHandler {
       auditRefused(agentId, 'personal_sign', check.reason);
       throw new RpcError(`personal_sign refused: ${check.reason}`, { method: 'personal_sign', verdict: 'REJECT', reason: check.reason });
     }
+    deps.journal?.assertActive(agentId);
     const signature = await m.signMessage(agentId, check.text);
     log.info('signin.signed', { agentId, domain: check.message.domain });
     audit({
