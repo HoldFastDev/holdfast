@@ -2,11 +2,19 @@
 
 Holdfast checks supported Ethereum transactions before a managed wallet signs them. Two calls can send zero ETH to the same USDC contract and pay different people. Holdfast reads the recipient and amount from calldata, checks the owner's rules and reserves the payment against the agent's budget.
 
-**Developer preview 0.18.0-rc.4** ? Evaluate with disposable keys and synthetic assets. Production custody requires further review. [Read the migration procedure](docs/operations.md) before opening an existing database.
+**Developer preview 0.18.0-rc.4**. Evaluate with disposable keys and synthetic assets. Production custody requires further review. [Read the migration procedure](docs/operations.md) before opening an existing database.
 
 ## Quick start
 
-From this source revision with Node 24 and npm, run
+With Node 24 in an empty directory, run the [npm preview](https://www.npmjs.com/package/@holdfastdev/holdfast/v/0.18.0-rc.4).
+
+```sh
+npx -y @holdfastdev/holdfast@0.18.0-rc.4 try --check
+```
+
+For an SDK integration, install with `npm install --save-exact @holdfastdev/holdfast@0.18.0-rc.4`. The preview uses the `next` tag. Unversioned installs still select the stable release.
+
+To run from this checkout instead, use
 
 ```sh
 npm ci
@@ -38,7 +46,7 @@ Run `node scripts/acceptance.mjs` with [agent-wallet-bench](https://github.com/H
 
 B09 lacks a sign-in expiry. DB18 requests authority over an entire NFT collection. Both are refused. These results measure compatibility and limits only. No competitor was run.
 
-[Research fixture](https://github.com/HoldFastDev/holdfast/tree/main/experiments) ? A local Safe guard checks a single precommitted payment. The experiment is excluded from npm and can lock funds.
+[Research fixture](https://github.com/HoldFastDev/holdfast/tree/main/experiments). A local Safe guard checks a single precommitted payment. The experiment is excluded from npm and can lock funds.
 
 ## Local configuration
 
@@ -48,7 +56,7 @@ Use Node 22.13 or Node 24. In a new sandbox directory, run the CLI you built wit
 
 ```bash
 claude mcp add --env HOLDFAST_URL=http://127.0.0.1:8787/v1/rpc/my-agent --env HOLDFAST_TOKEN="$AGENT_TOKEN" \
-  --transport stdio holdfast -- node /absolute/path/to/dist/cli.js
+  --transport stdio holdfast -- npx -y @holdfastdev/holdfast@0.18.0-rc.4
 ```
 
 The agent gets `wallet_address`, `get_balance`, `transfer_token`, `send_native`,
