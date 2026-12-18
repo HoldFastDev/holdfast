@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { tryPolicy } from '../src/cli/try.js';
-import { calculate } from '../src/cli/risk.js';
+import { calculate, parseRiskInput } from '../src/cli/risk.js';
 import { openDatabase } from '../src/store/sqlite.js';
 import { SqliteSpendStore } from '../src/store/stores.js';
 
@@ -51,6 +51,21 @@ describe('conditional USD bounds', () => {
     expect(() => calculate({ ...p, agents: [{ id: 'demo-agent', dailyUsd: '4999' }] }, s, config)).toThrow();
     expect(() => calculate({ ...p, agents: [{ id: 'other', dailyUsd: '5000' }] }, s, config)).toThrow();
     expect(calculate(p, { ...s, agentDebtUsd: '1' }).horizons[0]!.host.status).toBe('unknown');
+  });
+
+  it('counts unmetered draws and requires positive evidence for every channel', () => {
+    expect(agent(s, { ...p, newSignaturesUsd: '20', otherEffectsUsd: '1.25' })[0]).toBe('5021250000');
+    for (const key of Object.keys(s.evidence)) {
+      const result = calculate(p, { ...s, evidence: { ...s.evidence, [key]: false } });
+      expect(result.horizons.every(row => row.agent.microUsd === null && row.host.microUsd === null)).toBe(true);
+    }
+    for (const key of ['newSignaturesUsd', 'otherEffectsUsd', 'extraFeesUsd']) {
+      expect(agent(s, { ...p, [key]: null })[0]).toBeNull();
+    }
+    expect(() => calculate(p, { ...s, chainId: 2 })).toThrow();
+    expect(() => calculate(p, s, tryPolicy('0x2222222222222222222222222222222222222222'))).toThrow();
+    expect(() => parseRiskInput(String.raw`{"rights":[{"grossUsd":"5000","gross\u0055sd":"0"}]}`)).toThrow('Duplicate');
+    expect(parseRiskInput(JSON.stringify(pending))).toEqual(pending);
   });
 
   it('keeps disconnected budgets additive and reports a coordination requirement', () => {

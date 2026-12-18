@@ -1,5 +1,5 @@
 {
-  "schema": "holdfast-risk/1",
+  "schema": "holdfast-risk/2",
   "snapshot": "pending-invoice",
   "complete": true,
   "environment": "fixed-usd-closed-key",
@@ -12,5 +12,16 @@
     }
   ],
   "agentDebtUsd": "0",
-  "hostDebtUsd": "0"
+  "hostDebtUsd": "0",
+  "wallet": "0x1111111111111111111111111111111111111111",
+  "chainId": 1,
+  "evidence": {
+    "identities": true,
+    "valuations": true,
+    "assetInventory": true,
+    "commitments": true,
+    "allowances": true,
+    "signatures": true,
+    "metering": true
+  }
 }

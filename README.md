@@ -2,7 +2,7 @@
 
 Holdfast checks supported Ethereum transactions before a managed wallet signs them. Two calls can send zero ETH to the same USDC contract and pay different people. Holdfast reads the recipient and amount from calldata, checks the owner's rules and reserves the payment against the agent's budget.
 
-**Candidate 0.19.0-rc.1**. Evaluate with disposable keys and synthetic assets. Production custody requires further review. [Read the migration procedure](docs/operations.md) before opening an existing database.
+**Candidate 0.19.0-rc.2**. Evaluate with disposable keys and synthetic assets. Production custody requires further review. [Read the migration procedure](docs/operations.md) before opening an existing database.
 
 ## Quick start
 
