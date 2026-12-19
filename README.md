@@ -33,6 +33,10 @@ node dist/cli.js try --check
 node dist/cli.js risk --demo
 ```
 
+### Cap the key on-chain (preview)
+
+If the Holdfast host is compromised, a policy check on that host cannot stop the agent's key. `holdfast vault plan` writes a Safe batch that limits what the key can move per day, enforced by the chain. See [the vault guide](docs/vault.md).
+
 ## How authorization works
 
 1. Decode supported calls, including nested router commands. Apply policy and configured simulation checks. A hard denial ends the request.
