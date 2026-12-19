@@ -1,4 +1,5 @@
 import { mkdtempSync, copyFileSync, renameSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseTransaction } from 'viem';
@@ -284,4 +285,22 @@ it('tells an operator upgrading an unenrolled ledger what to run, without creati
   openDatabase(file).close();
   expect(() => openAuthority(file, witness)).toThrow(/quarantined.*enroll-ledger.*do not re-enroll/s);
   expect(existsSync(witness)).toBe(false);
+});
+
+it('reports lost continuity while running and refuses further authority writes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hf-live-'));
+  const file = join(dir, 'live.db');
+  const witness = join(dir, 'live.db.witness');
+  const live = openAuthority(file, witness);
+  try {
+    const breaker = new SqliteCircuitBreaker(live.db);
+    void breaker.freeze('agent', 'owner', 'test');
+    expect(live.healthy()).toBe(true);
+    const other = new DatabaseSync(witness);
+    other.exec("UPDATE witness SET token='v2:stale' WHERE id=1");
+    other.close();
+    expect(live.healthy()).toBe(false);
+    expect(() => transaction(live.db, () => live.db.prepare("DELETE FROM freezes").run())).toThrow('quarantined');
+    expect(live.healthy()).toBe(false);
+  } finally { live.closeWitness(); live.db.close(); }
 });

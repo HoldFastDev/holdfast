@@ -39,7 +39,8 @@ function readInt(name: string, fallback: number, min: number, max: number): numb
 
 export interface Config {
   readonly upstreamRpcUrl: string;
-  readonly reconcileEthereum: boolean;
+  /** Confirm managed transactions from the upstream node's finalized blocks. On unless set to false. */
+  readonly reconcileSettlement: boolean;
   readonly port: number;
   /** Address to listen on. 127.0.0.1 (default) keeps Holdfast off the network; Docker sets 0.0.0.0. */
   readonly host: string;
@@ -108,7 +109,9 @@ const upstreamRpcUrl = readUrl('UPSTREAM_RPC_URL');
 
 export const config: Config = Object.freeze({
   upstreamRpcUrl,
-  reconcileEthereum: readBool('HOLDFAST_RECONCILE_ETHEREUM'),
+  reconcileSettlement: readOptional('HOLDFAST_RECONCILE_SETTLEMENT') !== null
+    ? readBool('HOLDFAST_RECONCILE_SETTLEMENT')
+    : readOptional('HOLDFAST_RECONCILE_ETHEREUM') === null || readBool('HOLDFAST_RECONCILE_ETHEREUM'),
   port: readInt('PORT', 8787, 1, 65_535),
   host: readHost('HOST', '127.0.0.1'),
   upstreamTimeoutMs: readInt('UPSTREAM_TIMEOUT_MS', 15_000, 100, 300_000),

@@ -254,6 +254,8 @@ class Analysis {
   unlistedPayee: AddressKey | null = null;
   /** Worst-case gas fee included in the outflows, micro-USD (for readable messages). */
   feeMicro = 0n;
+  /** Rolling total the managed limit decision used, micro-USD. An owner override is bound to it. */
+  windowTotal: bigint | null = null;
 
   reject(rule: RuleId, message: string): void {
     this.findings.push({ rule, verdict: 'REJECT', message });
@@ -326,6 +328,7 @@ function describeAmount(amount: bigint): string {
 
 interface HeldTerms {
   dailyOverride: boolean;
+  heldTotal: bigint;
   policy: AgentPolicy;
   usd: bigint;
   task: string | null;
@@ -497,11 +500,12 @@ export class PolicyEngine {
       throw new Error('Financial effects changed. Fresh approval required');
     }
     const decision = await this.applyLimits(a, req.agentId, policy, txUsd,
-      req.hash ?? req.reservationId ?? null, sim, match, req, approval ? { ...approval.owner, dailyOverride: approval.prior.dailyOverride } : undefined);
+      req.hash ?? req.reservationId ?? null, sim, match, req, approval ? { ...approval.owner, dailyOverride: approval.prior.dailyOverride, heldTotal: approval.prior.heldTotal } : undefined);
     if (req.reservationId && decision.verdict === 'REQUIRE_HUMAN_APPROVAL' && this.store.authorizeManaged) {
       this.held.set(req, {
         policy, usd: txUsd, task, simulation: structuredClone(sim),
         dailyOverride: decision.findings.some(f => f.rule === 'dailyLimit'),
+        heldTotal: a.windowTotal ?? await this.store.getWindowTotal(req.agentId, this.now(), SPEND_WINDOW_MS),
       });
     }
     return this.settleMandate(decision, match);
@@ -518,7 +522,7 @@ export class PolicyEngine {
     /** The task the owner gave for this, if any: no soft-limit hold for what the task covers. */
     match: MandateMatch | null = null,
     operation?: EngineTransaction,
-    approval?: OwnerDecision & { dailyOverride: boolean },
+    approval?: OwnerDecision & { dailyOverride: boolean; heldTotal?: bigint },
   ): Promise<PolicyResult> {
     const req = { agentId, hash: id };
     // A task covers what was decoded and matched; anything simulation found on top is not covered.
@@ -528,6 +532,7 @@ export class PolicyEngine {
       a.review('softLimit', `transaction value ${money(txUsd)}${gas} exceeds soft limit ${money(policy.softLimitUsd)}`);
       if (operation?.reservationId && this.store.authorizeManaged) {
         const total = await this.store.getWindowTotal(agentId, this.now(), SPEND_WINDOW_MS);
+        a.windowTotal = total;
         if (total + txUsd > policy.dailyLimitUsd) a.review('dailyLimit', 'This also exceeds the daily limit');
         return this.finish(a, agentId, txUsd, total, sim);
       }
@@ -541,7 +546,10 @@ export class PolicyEngine {
         { ...(approval ? { approval } : {}), ...(operation.instruction ? { instruction: operation.instruction } : {}),
           now: this.now, wallet: operation.from.toLowerCase(), chainId: operation.chainId, nonce: operation.nonce, match },
       );
-      if (!executionId) a.review('dailyLimit', 'Rolling spend plus unresolved commitments exceeds the daily limit');
+      if (!executionId) {
+        a.windowTotal = totalUsd;
+        a.review('dailyLimit', 'Rolling spend plus unresolved commitments exceeds the daily limit');
+      }
       const result = await this.finish(a, agentId, txUsd, totalUsd, sim);
       return executionId ? { ...result, executionId } : result;
     }

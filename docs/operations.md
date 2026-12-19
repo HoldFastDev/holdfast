@@ -20,7 +20,7 @@ Use the exact same paths at startup. The command migrates the specified file in 
 
 Each transaction that changes SQLite freezes, mandates, spend or execution authority advances the independent witness once before the ledger commits. This includes freeze and unfreeze, task creation, revocation and consumption, reservations, managed authorization, signing permission, pre-sign cancellation, expected hash and terminal settlement. A status-only provider acknowledgement does not change exposure. Use the supported owner and runtime interfaces. Direct authority writes outside the witnessed transaction wrapper are refused. Only after the main commit may signing begin. Witness loss, a stale token or a crash between commits prevents further protected commits. A missing or inconsistent witness at startup prevents startup. Stop all workers after an incident, preserve both databases and journals, isolate signing access, and reconcile with signer records and chain observations. Resume only with a verified current matching pair. If that cannot be established, remain offline. There is no reset or automatic repair command.
 
-This detects ledger-only rollback across covered changes. It assumes trusted paths, SQLite durability and cooperative writers. Restoring both files, starting with both absent, changing both paths, or an administrator replacing both is outside this guarantee. The witness does not track file-backed freezes, policy files, credentials, approval or audit history, provider acknowledgements, forwarding itself or issued signatures. Spend and task writes are covered even when the signature path has no managed execution journal. Use SQLite freeze mode for witnessed emergency restrictions. Check that emergency changes succeeded and stop signing access externally if a write fails. A running instance checks the witness at protected commits. It cannot retract a signature or stop an in-flight operation that already obtained permission. Settlement reconciliation is off by default and trusts configured Ethereum RPC responses when enabled.
+This detects ledger-only rollback across covered changes. It assumes trusted paths, SQLite durability and cooperative writers. Restoring both files, starting with both absent, changing both paths, or an administrator replacing both is outside this guarantee. The witness does not track file-backed freezes, policy files, credentials, approval or audit history, provider acknowledgements, forwarding itself or issued signatures. Spend and task writes are covered even when the signature path has no managed execution journal. Use SQLite freeze mode for witnessed emergency restrictions. Check that emergency changes succeeded and stop signing access externally if a write fails. A running instance checks the witness at protected commits. It cannot retract a signature or stop an in-flight operation that already obtained permission. Settlement reconciliation is on by default and trusts the configured upstream node's receipts, transactions and finalized blocks.
 
 ## What an owner can approve
 
@@ -28,7 +28,26 @@ Managed transactions that exceed priced limits can enter the pending queue. The 
 
 Inspection-only entries appear in activity with findings and a digest where available. They create no new task use or commitment. Existing commitments continue to count.
 
-Inspect GET /admin/api/executions with owner access. POST /admin/api/executions/{id}/cancel can release an eligible pre-sign reservation. The mandate remains consumed and the instruction key remains bound. Never infer cancellation from elapsed time or a missing provider response. Positive or legacy signing markers retain exposure. Other chains lack automatic finality verification.
+Inspect GET /admin/api/executions with owner access. POST /admin/api/executions/{id}/cancel can release an eligible pre-sign reservation. The mandate remains consumed and the instruction key remains bound. Never infer cancellation from elapsed time or a missing provider response. Positive or legacy signing markers retain exposure.
+
+## Settlement
+
+The reconciler confirms managed transactions on the chain the upstream node serves. It runs only where finalized blocks cannot be reorganized: Ethereum (1), OP Mainnet (10), Base (8453), Arbitrum One (42161) and their Sepolia testnets (11155111, 11155420, 84532, 421614). On any other chain, managed payments stay counted and startup logs `settlement.retain_only` with `no_finality_guarantee`. The node must answer the `finalized` block tag. A payment that succeeded or reverted stays in the rolling window for 24 hours after its block. `HOLDFAST_RECONCILE_SETTLEMENT=false` turns this off; every managed payment then stays counted until you reconcile it yourself. Rows the reconciler cannot verify stay counted, and the `settlement.unresolved` log line gives the reason.
+
+## Unblocking a stuck nonce
+
+A signed payment that was dropped, rejected by the node or never broadcast keeps its nonce, and later managed requests from that wallet are refused with "Existing managed commitment requires reconciliation". Find it in GET /admin/api/executions, then call POST /admin/api/executions/{id}/replace with owner access:
+
+- With an empty body, Holdfast signs a zero-value transfer from the wallet to itself at that nonce, with the node's gas estimate plus 20%, fees above the original's and a worst-case fee within `maxTxFeeUsd`, records its hash, then broadcasts it. Retry later if fees are too high or the node refuses it. The `maxTxFeeUsd` check does not include rollup L1 data fees.
+- With `{"hash": "0x..."}`, Holdfast records a transaction that already used the nonce, for example one you sent from another wallet app. A hash the node knows from another wallet or nonce is refused.
+
+Recovery works while the agent is frozen, so you can unblock it without reopening agent traffic. It is refused once continuity is lost.
+
+The reservation is released only after a different transaction from the wallet at that nonce is finalized. If the original payment is what got included, it is recorded as settled instead. Task uses stay consumed. The replacement's own gas is not counted toward the daily limit.
+
+## Continuity while running
+
+If the witness falls out of step while Holdfast is running, every agent request is refused, reads included, owner approvals and recovery fail, and /readyz reports the database as failed. Stop the process and follow the incident steps above. Startup logs `continuity.witness_colocated` when the witness shares the database's directory.
 
 ### Decision examples
 

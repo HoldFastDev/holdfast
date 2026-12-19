@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import type { Hono } from 'hono';
 import { createAdminHandler, loadDashboardAssets } from './admin/adminApi.js';
 import { createApp, type Readiness } from './app.js';
@@ -6,7 +6,7 @@ import { createAgentAuthenticator } from './auth.js';
 import { config } from './config.js';
 import { ApprovalQueue } from './engine/approvalQueue.js';
 import { ApprovalService } from './engine/approvalService.js';
-import { FileCircuitBreaker, type CircuitBreaker } from './engine/circuitBreaker.js';
+import { FileCircuitBreaker, type CircuitBreaker, type FreezeRecord } from './engine/circuitBreaker.js';
 import { loadPolicyConfigFile } from './engine/config.js';
 import { PolicyEngine } from './engine/policyEngine.js';
 import { createSimulationProvider } from './engine/simulator.js';
@@ -21,7 +21,8 @@ import { loadDenylist } from './engine/threats.js';
 import { createPolicyEditor } from './admin/policyEditor.js';
 import { ManagedSigning } from './signer/managed.js';
 import { AuditLog } from './store/auditLog.js';
-import { ethereumReconciler } from './store/ethereumSettlement.js';
+import { FINALITY_CHAINS, settlementReconciler } from './store/ethereumSettlement.js';
+import { replaceStuckOperation } from './signer/replacement.js';
 import type { Database } from './store/sqlite.js';
 import { openAuthority } from './store/continuity.js';
 import { ApprovalHistory, SqliteCircuitBreaker, SqliteSpendStore } from './store/stores.js';
@@ -56,8 +57,13 @@ export function buildRuntime(): Runtime {
   });
 
   // Durable state: spend ledger, kill switch, audit trail, approval history.
-  const { db, closeWitness } = openAuthority(config.databasePath,
-    process.env.HOLDFAST_WITNESS_PATH ?? config.databasePath + '.witness');
+  const witnessPath = process.env.HOLDFAST_WITNESS_PATH ?? config.databasePath + '.witness';
+  const { db, closeWitness, healthy } = openAuthority(config.databasePath, witnessPath);
+  if (resolve(dirname(witnessPath)) === resolve(dirname(config.databasePath))) {
+    log.warn('continuity.witness_colocated', {
+      note: 'A backup or snapshot of this directory restores both files and defeats rollback detection. Set HOLDFAST_WITNESS_PATH to separate storage.',
+    });
+  }
   const audit = new AuditLog(db);
   const history = new ApprovalHistory(db);
   const interrupted = history.closeInterrupted();
@@ -92,7 +98,19 @@ export function buildRuntime(): Runtime {
   });
 
   // CIRCUIT_BREAKER_FILE is still honoured; otherwise frozen agents live in the database.
-  const breaker: CircuitBreaker = fileBreaker ?? new SqliteCircuitBreaker(db);
+  const rawBreaker: CircuitBreaker = fileBreaker ?? new SqliteCircuitBreaker(db);
+  // Lost continuity stops every agent, reads, owner approvals and recovery included, until an operator
+  // reconciles and restarts.
+  const continuityLost = (agentId: string): FreezeRecord => ({
+    agentId, frozenAt: new Date().toISOString(), frozenBy: 'holdfast',
+    reason: 'Ledger continuity lost. Restart after verifying the ledger and witness.',
+  });
+  const breaker: CircuitBreaker = {
+    isFrozen: async agentId => healthy() ? rawBreaker.isFrozen(agentId) : continuityLost(agentId),
+    freeze: (agentId, by, reason) => rawBreaker.freeze(agentId, by, reason),
+    unfreeze: agentId => rawBreaker.unfreeze(agentId),
+    list: () => rawBreaker.list(),
+  };
   log.info('circuit_breaker.mode', { store: config.circuitBreakerFile ? 'file' : 'database' });
 
   const ownerIdFor = (agentId: string): string | null => {
@@ -169,8 +187,19 @@ export function buildRuntime(): Runtime {
     approvals,
     history,
     cancelExecution: id => spendStore.cancelBeforeSign(id),
+    replaceExecution: async (id, body) => {
+      const agentId = String(spendStore.replaceable(id)?.agent_id ?? '');
+      const result = await replaceStuckOperation({
+        ledger: spendStore, managed, forward: forwardToUpstream, policyFor: id => policies.get(id),
+        halted: () => !healthy(),
+      }, id, body);
+      if (result.ok) {
+        audit.record({ agentId, type: 'approval', title: `Owner unblocked a stuck nonce: ${result.status}`, detail: { execution: id, hash: result.hash } });
+      }
+      return result;
+    },
     executions: before => spendStore.executionHistory(before),
-    backlog: () => spendStore.backlog(config.reconcileEthereum),
+    backlog: () => spendStore.backlog(config.reconcileSettlement),
     audit,
     assets: loadDashboardAssets(),
     version: VERSION,
@@ -184,6 +213,7 @@ export function buildRuntime(): Runtime {
     try {
       db.prepare('SELECT 1').get();
       checks.database = 'ok';
+      if (!healthy()) checks.database = 'error: ledger continuity lost';
     } catch (err) {
       checks.database = `error: ${(err as Error).message}`;
     }
@@ -200,25 +230,30 @@ export function buildRuntime(): Runtime {
   const shutdown = new AbortController();
   const chains = [...new Set([...signers.keys()].map(id => policies.get(id)!.chainId))];
   for (const chainId of chains) {
-    if (chainId !== 1 || !config.reconcileEthereum) {
-      log.warn('settlement.retain_only', { chainId, reason: chainId === 1 ? 'disabled' : 'unsupported_chain' });
-    }
+    if (!config.reconcileSettlement) log.warn('settlement.retain_only', { chainId, reason: 'disabled' });
+    else if (!FINALITY_CHAINS.has(chainId)) log.warn('settlement.retain_only', { chainId, reason: 'no_finality_guarantee' });
   }
-  log.info('settlement.backlog', { groups: spendStore.backlog(config.reconcileEthereum) });
-  if (config.reconcileEthereum) {
-    const reconcile = ethereumReconciler(db, spendStore, forwardToUpstream, shutdown.signal);
+  const settled = chains.filter(chainId => FINALITY_CHAINS.has(chainId));
+  log.info('settlement.backlog', { groups: spendStore.backlog(config.reconcileSettlement) });
+  if (config.reconcileSettlement && settled.length > 0) {
+    // One upstream serves one chain. A reconciler for any other chain fails its chain check and retains exposure.
+    const reconcilers = settled.map(chainId => ({ chainId, run: settlementReconciler(db, spendStore, forwardToUpstream, chainId, shutdown.signal) }));
     let failures = 0;
+    let turn = 0;
     const tick = async () => {
       let delay = 15000;
+      const { chainId, run } = reconcilers[turn++ % reconcilers.length]!;
       try {
-        const status = await reconcile();
+        const status = await run();
         failures = 0;
         if (status !== 'idle') delay = 3000;
-        if (status === 'recorded') log.info('settlement.recorded', { chainId: 1 });
-      } catch {
+        if (status === 'recorded' || status === 'replaced') log.info(`settlement.${status}`, { chainId });
+      } catch (error) {
         failures = Math.min(failures + 1, 5);
         delay = 15000 * 2 ** (failures - 1);
-        if (!shutdown.signal.aborted) log.warn('settlement.unresolved', { chainId: 1, retryAfterMs: delay });
+        if (!shutdown.signal.aborted) {
+          log.warn('settlement.unresolved', { chainId, reason: (error as Error).message, retryAfterMs: delay });
+        }
       } finally {
         if (!shutdown.signal.aborted) timer = setTimeout(tick, delay).unref();
       }

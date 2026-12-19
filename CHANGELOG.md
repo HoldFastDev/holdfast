@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.0-rc.6 (developer preview)
+
+Fixes the limitations listed for rc.5 and the remaining findings of an independent review. Schema 9. Back up both files before upgrading: rc.5 and earlier cannot open the upgraded ledger.
+
+- **Settlement is confirmed beyond Ethereum mainnet.** The reconciler now runs on Ethereum, Base, Arbitrum and OP Mainnet and their Sepolia testnets, chains whose finalized blocks cannot be reorganized, and is on by default. Other chains keep payments counted, as before. A confirmed payment leaves the rolling window 24 hours after the block that included it, not 24 hours after authorization. Set `HOLDFAST_RECONCILE_SETTLEMENT=false` to keep every managed payment counted until reconciled by hand. `HOLDFAST_RECONCILE_ETHEREUM` is still read when the new variable is unset.
+- **A stuck transaction no longer locks the wallet.** If a signed payment was dropped or never reached the node, the owner calls `POST /admin/api/executions/{id}/replace`. Holdfast signs a zero-value transfer to the wallet itself at the same nonce, using the node's gas estimate and within `maxTxFeeUsd`, and records its hash before broadcasting. The owner can instead send `{"hash": "0x..."}` for a transaction that already used the nonce. The reservation is released only after the chain finalizes a different transaction from the wallet at that nonce, and never for the payment itself under another signature. A wrong hash cannot block a correct one. Recovery works while the agent is frozen.
+- **An owner override of the daily limit covers only what the owner saw.** If more spending entered the window while the payment was held, approval fails and the payment needs a fresh review.
+- **Lost continuity stops everything.** If the witness falls out of step while Holdfast is running, every agent request and owner approval is refused, recovery included, and readiness reports the database as failed.
+- **Startup warns** when the witness sits in the same directory as the database.
+
 ## 0.18.0-rc.5 (developer preview)
 
 Startup now says how to enroll an existing 0.17 database when its witness file is missing, and warns not to re-enroll a ledger whose witness was lost.

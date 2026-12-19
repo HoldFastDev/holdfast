@@ -2,24 +2,24 @@
 
 Holdfast checks supported Ethereum transactions before a managed wallet signs them. Two calls can send zero ETH to the same USDC contract and pay different people. Holdfast reads the recipient and amount from calldata, checks the owner's rules and reserves the payment against the agent's budget.
 
-**Developer preview 0.18.0-rc.5**. Evaluate with disposable keys and synthetic assets. Production custody requires further review. [Read the migration procedure](docs/operations.md) before opening an existing database.
+**Developer preview 0.18.0-rc.6**. Evaluate with disposable keys and synthetic assets. Production custody requires further review. [Read the migration procedure](docs/operations.md) before opening an existing database.
 
 ## Quick start
 
-With Node 24 in an empty directory, run the [npm preview](https://www.npmjs.com/package/@holdfastdev/holdfast/v/0.18.0-rc.5).
+With Node 24 in an empty directory, run the [npm preview](https://www.npmjs.com/package/@holdfastdev/holdfast/v/0.18.0-rc.6).
 
 ```sh
-npx -y @holdfastdev/holdfast@0.18.0-rc.5 try --check
+npx -y @holdfastdev/holdfast@0.18.0-rc.6 try --check
 ```
 
 The sandbox submits 50 USDC to the treasury and refuses the same transfer to an unlisted recipient. A 900 USDC payment waits for the owner because the automatic limit is $500. Omit `--check` to inspect the dashboard. No external RPC or funds are needed.
 
-For an SDK integration, install with `npm install --save-exact @holdfastdev/holdfast@0.18.0-rc.5`. The preview uses the `next` tag. Unversioned installs still select the stable release.
+For an SDK integration, install with `npm install --save-exact @holdfastdev/holdfast@0.18.0-rc.6`. The preview uses the `next` tag. Unversioned installs still select the stable release.
 
 ### How much could an agent lose?
 
 ```sh
-npx -y @holdfastdev/holdfast@0.18.0-rc.5 risk --demo
+npx -y @holdfastdev/holdfast@0.18.0-rc.6 risk --demo
 ```
 
 A $5,000 rolling limit can coexist with $10,000 of settlement exposure in one hour. The example shows how a prior payment changes the ceiling, what owner exceptions add and why an unrestricted host key exposes the treasury. The calculation assumes a complete inventory, fixed USD values and closed funding. Read the [model and input requirements](docs/risk.md) before relying on a number.
@@ -65,7 +65,7 @@ Use Node 22.13 or Node 24. In a new sandbox directory, run the CLI you built wit
 
 ```bash
 claude mcp add --env HOLDFAST_URL=http://127.0.0.1:8787/v1/rpc/my-agent --env HOLDFAST_TOKEN="$AGENT_TOKEN" \
-  --transport stdio holdfast -- npx -y @holdfastdev/holdfast@0.18.0-rc.5
+  --transport stdio holdfast -- npx -y @holdfastdev/holdfast@0.18.0-rc.6
 ```
 
 The agent gets `wallet_address`, `get_balance`, `transfer_token`, `send_native`,
@@ -123,7 +123,7 @@ if (outcome.status === 'held') await holdfast.waitForApproval(outcome.approvalId
 
 Ethereum, Base, Arbitrum and OP Mainnet have presets: `"chain": "base"` fills in the chain's
 facts, and policies can name `USDC`, `WETH`, `SwapRouter02` and `Permit2` instead of pasting
-addresses. Other EVM configurations require manual validation. Automatic finality checks are limited to supported Ethereum mainnet executions.
+addresses. Other EVM configurations require manual validation. Settlement is confirmed from the upstream node's finalized blocks on any of these chains.
 
 ## Documentation
 
