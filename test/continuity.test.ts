@@ -1,4 +1,4 @@
-import { mkdtempSync, copyFileSync, renameSync } from 'node:fs';
+import { mkdtempSync, copyFileSync, renameSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseTransaction } from 'viem';
@@ -275,4 +275,13 @@ it('rejects a current schema with a missing authority trigger', () => {
   a.closeWitness();
   a.db.close();
   expect(() => openAuthority(file, witness)).toThrow('Invalid continuity triggers');
+});
+
+it('tells an operator upgrading an unenrolled ledger what to run, without creating a witness', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hf-upgrade-'));
+  const file = join(dir, 'legacy.db');
+  const witness = join(dir, 'legacy.db.witness');
+  openDatabase(file).close();
+  expect(() => openAuthority(file, witness)).toThrow(/quarantined.*enroll-ledger.*do not re-enroll/s);
+  expect(existsSync(witness)).toBe(false);
 });
