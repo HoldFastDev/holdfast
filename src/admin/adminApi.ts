@@ -70,6 +70,8 @@ export interface AdminDeps {
   approvals: ApprovalService;
   history: ApprovalHistory;
   cancelExecution?: (id: string) => boolean;
+  /** Owner only. Unblocks a signed operation stuck at its nonce (src/signer/replacement.ts). */
+  replaceExecution?: (id: string, body: unknown) => Promise<{ ok: boolean; code?: number; status?: string; hash?: string; message?: string }>;
   executions?: (before: number) => unknown[];
   backlog?: () => unknown[];
   audit: AuditLog;
@@ -426,6 +428,21 @@ export function createAdminHandler(deps: AdminDeps): AdminHandler {
           return deps.cancelExecution(cancel[1]!)
             ? json(200, { id: cancel[1], status: 'cancelled' })
             : json(409, { error: 'Execution is not eligible for pre-sign cancellation' });
+        }
+        const replace = /^\/executions\/([0-9a-f-]{36})\/replace$/.exec(route);
+        if (replace && deps.replaceExecution) {
+          let body: unknown = {};
+          if (req.body.trim()) {
+            try { body = JSON.parse(req.body); } catch { return json(400, { error: 'body must be JSON' }); }
+          }
+          try {
+            const result = await deps.replaceExecution(replace[1]!, body);
+            return result.ok
+              ? json(200, { id: replace[1], status: result.status, hash: result.hash, message: result.message })
+              : json(result.code ?? 409, { error: result.message });
+          } catch (error) {
+            return json(502, { error: `Replacement not completed: ${(error as Error).message}` });
+          }
         }
         const approval = /^\/approvals\/([^/]+)\/(approve|reject)$/.exec(route);
         if (approval) return decide(approval[1]!, approval[2] as 'approve' | 'reject');

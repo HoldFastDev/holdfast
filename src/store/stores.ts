@@ -15,7 +15,7 @@ const signingEvidence = `CASE WHEN status!='authorized' THEN NULL
 // Legacy managed IDs have no execution row. Conservatively retain these too.
 const outstanding = `(spend.id GLOB 'managed:*' AND NOT EXISTS (
   SELECT 1 FROM executions e WHERE e.agent_id=spend.agent_id AND e.reservation=spend.id
-    AND e.status IN ('success','reverted')))`;
+    AND e.status IN ('success','reverted','replaced')))`;
 
 /** Rolling-window spend ledger. `reserve` is check-and-insert in one write transaction. */
 export class SqliteSpendStore implements SpendStore {
@@ -74,6 +74,10 @@ export class SqliteSpendStore implements SpendStore {
       }
       if (op.approval && now >= op.approval.expiresAt) throw new Error('Owner decision expired');
       if (!op.approval?.dailyOverride && totalUsd + entry.usd > limit) return { totalUsd, executionId: null };
+      // An override covers the spending the owner saw, not payments that settled into the window since.
+      if (op.approval?.dailyOverride && (op.approval.heldTotal === undefined || totalUsd > op.approval.heldTotal)) {
+        throw new Error('Spending increased since the owner reviewed this payment. Fresh approval required');
+      }
       const task = op.match?.state.mandate.id ?? null;
       if (op.match && !this.tasks.consumeLocked(op.match.state.mandate.id, op.match.spent, op.match.usd, now, agentId)) {
         throw new Error('Task no longer available');
@@ -142,10 +146,13 @@ export class SqliteSpendStore implements SpendStore {
   /** Internal only. Caller must independently verify canonical finality and fees. Never accept RPC receipts directly. */
   recordFinalized(id: string, evidence: {
     chainId: number; hash: string; blockHash: string; outcome: 'success' | 'reverted'; feeWei: bigint;
-    anchor?: string; height?: string; finalized?: string;
+    anchor?: string; height?: string; finalized?: string; includedAt?: number;
   }): boolean {
     if (!/^0x[0-9a-f]{64}$/.test(evidence.blockHash) || evidence.feeWei < 0n ||
-        !['success', 'reverted'].includes(evidence.outcome)) throw new Error('Invalid settlement evidence');
+        !['success', 'reverted'].includes(evidence.outcome) ||
+        (evidence.includedAt !== undefined && (!Number.isSafeInteger(evidence.includedAt) || evidence.includedAt < 0))) {
+      throw new Error('Invalid settlement evidence');
+    }
     return transaction(this.db, () => {
       const row = this.db.prepare('SELECT status,block_hash,fee_wei FROM executions WHERE id=? AND chain_id=? AND expected_hash=?')
         .get(id, evidence.chainId, evidence.hash);
@@ -157,22 +164,68 @@ export class SqliteSpendStore implements SpendStore {
         finalized_height=?, finalized_hash=?, observed_at=? WHERE id=?`)
         .run(evidence.outcome, evidence.blockHash, fee, evidence.height ?? null, evidence.finalized ?? null,
           evidence.anchor ?? null, Date.now(), id);
+      // A late inclusion keeps its charge in the rolling window for a full day after it executed.
+      if (evidence.includedAt !== undefined) {
+        this.db.prepare(`UPDATE spend SET at=? WHERE at<? AND (agent_id,id)=(SELECT agent_id,reservation FROM executions WHERE id=?)`)
+          .run(evidence.includedAt, evidence.includedAt, id);
+      }
       return true;
     });
   }
 
-  backlog(ethereumEnabled: boolean) {
+  /**
+   * Another finalized transaction consumed the operation's nonce, so it can never execute. Releases its reservation.
+   * Called only by the reconciler after it verified that transaction on chain. Task use stays consumed.
+   */
+  recordReplaced(id: string, evidence: {
+    chainId: number; hash: string; blockHash: string; feeWei: bigint; anchor: string; height: string; finalized: string;
+  }): boolean {
+    if (!/^0x[0-9a-f]{64}$/.test(evidence.blockHash) || !/^0x[0-9a-f]{64}$/.test(evidence.hash) || evidence.feeWei < 0n) {
+      throw new Error('Invalid replacement evidence');
+    }
+    return transaction(this.db, () => {
+      const row = this.db.prepare(`SELECT e.status,e.replaced_by,e.expected_hash,e.signing_at FROM executions e
+        JOIN nonce_evidence n ON n.execution_id=e.id AND n.hash=? WHERE e.id=? AND e.chain_id=?`).get(evidence.hash, id, evidence.chainId);
+      if (!row) throw new Error('Replacement identity mismatch');
+      if (row.status === 'replaced' && row.replaced_by === evidence.hash) return false;
+      const signed = row.status === 'submitting' || row.status === 'submitted' ||
+        (row.status === 'authorized' && typeof row.signing_at === 'number' && row.signing_at > 0);
+      if (!signed || row.expected_hash === evidence.hash) throw new Error('Conflicting settlement evidence');
+      this.db.prepare(`UPDATE executions SET status='replaced', replaced_by=?, block_hash=?, fee_wei=?, inclusion_height=?,
+        finalized_height=?, finalized_hash=?, observed_at=? WHERE id=?`)
+        .run(evidence.hash, evidence.blockHash, evidence.feeWei.toString(), evidence.height, evidence.finalized,
+          evidence.anchor, Date.now(), id);
+      const released = this.db.prepare(`DELETE FROM spend WHERE (agent_id,id,usd_micro) =
+        (SELECT agent_id,reservation,usd_micro FROM executions WHERE id=?)`).run(id);
+      if (released.changes !== 1) throw new Error('Execution reservation mismatch');
+      return true;
+    });
+  }
+
+  /** The signed operation an owner may unblock: its nonce is the wallet's next on chain. */
+  replaceable(id: string) {
+    return this.db.prepare(`SELECT id,agent_id,wallet,chain_id,nonce,expected_hash FROM executions
+      WHERE id=? AND (status IN ('submitting','submitted') OR (status='authorized' AND signing_at>0))`).get(id);
+  }
+
+  /** A hash that may hold the operation's nonce. The reconciler verifies it on chain before releasing anything. */
+  addNonceEvidence(id: string, hash: string, source: string): void {
+    if (!/^0x[0-9a-f]{64}$/.test(hash)) throw new Error('Invalid transaction hash');
+    this.db.prepare('INSERT OR IGNORE INTO nonce_evidence (execution_id,hash,source,created_at) VALUES (?,?,?,?)')
+      .run(id, hash, source, Date.now());
+  }
+
+  backlog(settlementEnabled: boolean) {
     return this.db.prepare(`SELECT chain_id,status,${signingEvidence} AS signing_evidence,COUNT(*) AS count,MIN(created_at) AS oldest_at,
-      CASE WHEN status='authorized' THEN 'no_hash' WHEN chain_id!=1 THEN 'unsupported_chain'
-        WHEN ?=0 THEN 'disabled' ELSE 'ethereum_rpc' END AS mode
+      CASE WHEN status='authorized' THEN 'no_hash' WHEN ?=0 THEN 'disabled' ELSE 'finalized_rpc' END AS mode
       FROM executions WHERE status IN ('authorized','submitting','submitted') GROUP BY chain_id,status,signing_evidence`)
-      .all(Number(ethereumEnabled));
+      .all(Number(settlementEnabled));
   }
 
   executionHistory(before: number) {
     return this.db.prepare(`SELECT rowid AS cursor,id,agent_id,wallet,chain_id,nonce,mandate_id,approval_id,
       approved_by,created_at,status,cancelled_at,cancellation_enabled,signing_at,${signingEvidence} AS signing_evidence,CAST(usd_micro AS TEXT) AS reserved_micro_usd,expected_hash,
-      block_hash,fee_wei,inclusion_height,finalized_height,finalized_hash,observed_at
+      block_hash,fee_wei,inclusion_height,finalized_height,finalized_hash,observed_at,replaced_by
       FROM executions WHERE rowid < ? ORDER BY rowid DESC LIMIT 50`).all(before);
   }
 

@@ -15,22 +15,34 @@ const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof
 
 // On an enrolled ledger, only the outer financial transaction can commit these writes.
 // AFTER triggers skip ignored inserts, unmatched updates and other no-op retries.
-const authorityTriggers = ['freezes', 'mandates', 'spend', 'executions'].flatMap(table =>
-  ['INSERT', 'UPDATE', 'DELETE'].map(action => {
-    // Provider acknowledgement does not change exposure or expected transaction identity.
-    const skipAck = table === 'executions' && action === 'UPDATE'
-      ? ` AND NOT (OLD.status='submitting' AND NEW.status='submitted' AND ${[
-          'id', 'agent_id', 'wallet', 'chain_id', 'nonce', 'reservation', 'usd_micro', 'created_at', 'mandate_id',
-          'approval_id', 'approved_by', 'signing_at', 'expected_hash', 'instruction_key', 'instruction_digest',
-          'block_hash', 'fee_wei', 'inclusion_height', 'finalized_height', 'finalized_hash', 'observed_at',
-          'cancellation_enabled', 'cancelled_at',
-        ].map(column => `OLD.${column} IS NEW.${column}`).join(' AND ')})`
-      : '';
-    return `CREATE TRIGGER IF NOT EXISTS hf_${table}_${action} AFTER ${action} ON ${table}
+const EXECUTION_COLUMNS_V8 = [
+  'id', 'agent_id', 'wallet', 'chain_id', 'nonce', 'reservation', 'usd_micro', 'created_at', 'mandate_id',
+  'approval_id', 'approved_by', 'signing_at', 'expected_hash', 'instruction_key', 'instruction_digest',
+  'block_hash', 'fee_wei', 'inclusion_height', 'finalized_height', 'finalized_hash', 'observed_at',
+  'cancellation_enabled', 'cancelled_at',
+];
+
+function triggerSql(columns: readonly string[], tables: readonly string[]): string[] {
+  return tables.flatMap(table =>
+    ['INSERT', 'UPDATE', 'DELETE'].map(action => {
+      // Provider acknowledgement does not change exposure or expected transaction identity.
+      const skipAck = table === 'executions' && action === 'UPDATE'
+        ? ` AND NOT (OLD.status='submitting' AND NEW.status='submitted' AND ${
+          columns.map(column => `OLD.${column} IS NEW.${column}`).join(' AND ')})`
+        : '';
+      return `CREATE TRIGGER IF NOT EXISTS hf_${table}_${action} AFTER ${action} ON ${table}
       WHEN EXISTS(SELECT 1 FROM continuity WHERE id=1)${skipAck}
       BEGIN SELECT CASE WHEN holdfast_changed() IS NOT 1
         THEN RAISE(ABORT, 'Authority write requires a witnessed transaction') END; END;`;
-  }));
+    }));
+}
+
+// On an enrolled ledger, only the outer financial transaction can commit these writes.
+// AFTER triggers skip ignored inserts, unmatched updates and other no-op retries.
+const AUTHORITY_TABLES = ['freezes', 'mandates', 'spend', 'executions'];
+// Schema 8 as shipped. Never edit: installed ledgers carry exactly this text.
+const authorityTriggersV8 = triggerSql(EXECUTION_COLUMNS_V8, AUTHORITY_TABLES);
+const authorityTriggers = triggerSql([...EXECUTION_COLUMNS_V8, 'replaced_by'], AUTHORITY_TABLES);
 
 const MIGRATIONS: readonly string[] = [
   // 1: core tables
@@ -166,7 +178,47 @@ const MIGRATIONS: readonly string[] = [
   // 7: independent rollback witness for managed financial authority.
   `CREATE TABLE IF NOT EXISTS continuity(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL) STRICT;`,
   // 8: bind authority-bearing tables to the enrolled witness.
-  authorityTriggers.join('\n'),
+  authorityTriggersV8.join('\n'),
+  // 9: a transaction whose nonce another finalized transaction consumed can never execute.
+  // Executions triggers are rebuilt around the copy, so no authority write occurs during migration.
+  `
+  DROP TRIGGER IF EXISTS hf_executions_INSERT;
+  DROP TRIGGER IF EXISTS hf_executions_UPDATE;
+  DROP TRIGGER IF EXISTS hf_executions_DELETE;
+  ALTER TABLE executions RENAME TO executions_v8;
+  CREATE TABLE executions (
+    id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, reservation TEXT NOT NULL,
+    wallet TEXT NOT NULL, chain_id INTEGER NOT NULL, nonce INTEGER NOT NULL,
+    mandate_id TEXT, usd_micro INTEGER NOT NULL CHECK(usd_micro >= 0), created_at INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('authorized','submitting','submitted','success','reverted','cancelled','replaced')),
+    expected_hash TEXT, block_hash TEXT, fee_wei TEXT,
+    approval_id TEXT, approved_by TEXT, inclusion_height TEXT, finalized_height TEXT,
+    finalized_hash TEXT, observed_at INTEGER, signing_at INTEGER, instruction_key TEXT, instruction_digest TEXT,
+    cancellation_enabled INTEGER NOT NULL DEFAULT 0 CHECK(cancellation_enabled IN (0,1)),
+    cancelled_at INTEGER, replaced_by TEXT,
+    CHECK ((status='cancelled' AND cancellation_enabled=1 AND signing_at IS 0 AND expected_hash IS NULL
+      AND cancelled_at IS NOT NULL AND cancelled_at>0) OR (status!='cancelled' AND cancelled_at IS NULL)),
+    CHECK ((status='replaced') = (replaced_by IS NOT NULL)),
+    CHECK (replaced_by IS NULL OR (replaced_by!=expected_hash OR expected_hash IS NULL))
+  ) STRICT;
+  INSERT INTO executions (rowid,id,agent_id,reservation,wallet,chain_id,nonce,mandate_id,usd_micro,created_at,status,expected_hash,block_hash,fee_wei,
+      approval_id,approved_by,inclusion_height,finalized_height,finalized_hash,observed_at,signing_at,instruction_key,instruction_digest,
+      cancellation_enabled,cancelled_at)
+    SELECT rowid,id,agent_id,reservation,wallet,chain_id,nonce,mandate_id,usd_micro,created_at,status,expected_hash,block_hash,fee_wei,
+      approval_id,approved_by,inclusion_height,finalized_height,finalized_hash,observed_at,signing_at,instruction_key,instruction_digest,
+      cancellation_enabled,cancelled_at FROM executions_v8;
+  DROP TABLE executions_v8;
+  CREATE UNIQUE INDEX execution_reservation ON executions(agent_id,reservation) WHERE status!='cancelled';
+  CREATE UNIQUE INDEX execution_nonce ON executions(wallet,chain_id,nonce) WHERE status!='cancelled';
+  CREATE UNIQUE INDEX execution_approval ON executions(approval_id) WHERE approval_id IS NOT NULL;
+  CREATE INDEX execution_pending ON executions(chain_id) WHERE status IN ('submitting','submitted');
+  CREATE UNIQUE INDEX execution_instruction ON executions(agent_id,wallet,chain_id,instruction_key)
+    WHERE instruction_key IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS nonce_evidence (
+    execution_id TEXT NOT NULL REFERENCES executions(id), hash TEXT NOT NULL CHECK(hash GLOB '0x*' AND length(hash)=66),
+    source TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (execution_id, hash)
+  ) STRICT;
+  ` + authorityTriggers.filter(sql => sql.includes(' ON executions\n')).join('\n'),
 ];
 
 /** Opens (creating if needed) the database and applies pending migrations. `:memory:` for tests. */

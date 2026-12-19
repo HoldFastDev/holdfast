@@ -1,3 +1,4 @@
+import { replaceStuckOperation } from '../../src/signer/replacement.js';
 import { writeFileSync } from 'node:fs';
 import { createPolicyEditor } from '../../src/admin/policyEditor.js';
 /** A full firewall stack (SQLite in memory, fake chain) for end-to-end tests. */
@@ -55,6 +56,7 @@ export function policy(extra: Record<string, unknown> = {}) {
 }
 
 export class FakeChain {
+  chainId = 1;
   pending = 0;
   readonly sent: Hex[] = [];
   /** eth_call answers keyed by `${to}:${selector}` (lowercase); unlisted calls answer 0x1. */
@@ -64,7 +66,7 @@ export class FakeChain {
     const ok = (result: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id: req.id, result });
     switch (req.method) {
       case 'eth_chainId':
-        return ok('0x1');
+        return ok(`0x${this.chainId.toString(16)}`);
       case 'eth_getTransactionCount':
         return ok(`0x${this.pending.toString(16)}`);
       case 'eth_estimateGas':
@@ -113,7 +115,9 @@ export function buildStack(
   const policyDocument = { agents: { 'agent-a': policy({ signer: { type: 'privateKeyEnv', env: 'UNUSED' }, ...opts.policy }), 'agent-b': policy() } };
   const config = parsePolicyConfig(policyDocument);
   if (opts.policyPath) writeFileSync(opts.policyPath, JSON.stringify(policyDocument, null, 2));
+  const chainId = typeof opts.policy?.chainId === 'number' ? opts.policy.chainId : 1;
   const chain = opts.chain ?? new FakeChain();
+  if (!opts.chain) chain.chainId = chainId;
   const audit = new AuditLog(db, opts.now);
   const history = new ApprovalHistory(db);
   const spendStore = new SqliteSpendStore(db, opts.fileBreaker?.frozenNow.bind(opts.fileBreaker));
@@ -124,7 +128,7 @@ export function buildStack(
   const queue = new ApprovalQueue();
   history.attach(queue);
   const signers = new Map([['agent-a', opts.signer ?? signerFromPrivateKey(KEY)]]);
-  const managed = new ManagedSigning({ signers, chainIdFor: () => 1, forward: chain.forward });
+  const managed = new ManagedSigning({ signers, chainIdFor: () => chainId, forward: chain.forward });
   const approvals = new ApprovalService({
     queue,
     breaker,
@@ -172,6 +176,7 @@ export function buildStack(
     approvals,
     history,
     cancelExecution: id => spendStore.cancelBeforeSign(id),
+    replaceExecution: (id, body) => replaceStuckOperation({ ledger: spendStore, managed, forward: chain.forward, policyFor: id => config.get(id) }, id, body),
     executions: before => spendStore.executionHistory(before),
     audit,
     assets: ASSETS,

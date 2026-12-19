@@ -81,9 +81,9 @@ it('retains and reports uncertain delivery on a provider error', async () => {
     expect(await s.send(SMALL)).toHaveProperty('error');
     expect(s.audit.query()[0]?.detail).toMatchObject({ outcome: { delivered: null } });
     expect(s.spendStore.backlog(false)).toMatchObject([{ mode: 'disabled', status: 'submitting' }]);
-    expect(s.spendStore.backlog(true)).toMatchObject([{ mode: 'ethereum_rpc' }]);
+    expect(s.spendStore.backlog(true)).toMatchObject([{ mode: 'finalized_rpc' }]);
     s.db.exec('UPDATE executions SET chain_id=10');
-    expect(s.spendStore.backlog(true)).toMatchObject([{ mode: 'unsupported_chain' }]);
+    expect(s.spendStore.backlog(true)).toMatchObject([{ mode: 'finalized_rpc' }]);
   } finally {
     s.queue.dispose();
     s.db.close();

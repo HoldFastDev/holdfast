@@ -58,18 +58,36 @@ export function openAuthority(path: string, witnessPath: string, enroll = false)
     const identities = files.map(identity);
     const ledgerUpdate = db.prepare('UPDATE continuity SET token=? WHERE id=1 AND token=?');
     const witnessUpdate = witness.prepare('UPDATE witness SET token=? WHERE id=1 AND token=?');
+    const witnessToken = witness.prepare('SELECT token FROM witness WHERE id=1');
+    let lost = false;
     function advance() {
-      if (db.isTransaction === false || files.some((file, i) => identity(file) !== identities[i])) throw quarantine();
-      const current = token();
-      const next = 'v2:' + randomUUID();
-      if (typeof current !== 'string' || ledgerUpdate.run(next, current).changes !== 1) throw quarantine();
-      // Commit witness first. A crash before ledger commit must quarantine the ledger.
-      if (witnessUpdate.run(next, current).changes !== 1) throw quarantine();
+      try {
+        if (lost || db.isTransaction === false || files.some((file, i) => identity(file) !== identities[i])) throw quarantine();
+        const current = token();
+        const next = 'v2:' + randomUUID();
+        if (typeof current !== 'string' || ledgerUpdate.run(next, current).changes !== 1) throw quarantine();
+        // Commit witness first. A crash before ledger commit must quarantine the ledger.
+        if (witnessUpdate.run(next, current).changes !== 1) throw quarantine();
+      } catch (error) {
+        lost = true;
+        throw error;
+      }
+    }
+    /** False once continuity is lost in this process: the caller must stop serving, reads included. */
+    function healthy(): boolean {
+      if (lost) return false;
+      try {
+        if (db.isTransaction || files.some((file, i) => identity(file) !== identities[i]) ||
+            witnessToken.get()?.token !== token()) lost = true;
+      } catch {
+        lost = true;
+      }
+      return !lost;
     }
     // Retire the old coverage epoch once, including snapshots from before this upgrade.
     if (!prior.startsWith('v2:')) transaction(db, advance);
     bindWitness(db, advance);
-    return { db, advance, closeWitness: () => witness.close() };
+    return { db, advance, healthy, closeWitness: () => witness.close() };
   } catch (error) {
     connection?.close();
     db.close();

@@ -8,7 +8,8 @@ export interface OwnerDecision {
 
 export interface ManagedReservation {
   instruction?: { key: string; digest: string };
-  approval?: OwnerDecision & { dailyOverride: boolean };
+  /** heldTotal: rolling spend the owner saw when the payment was held over the daily limit. */
+  approval?: OwnerDecision & { dailyOverride: boolean; heldTotal?: bigint };
   now: () => number;
   wallet: string;
   chainId: number;
