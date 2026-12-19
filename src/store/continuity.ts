@@ -11,7 +11,11 @@ export function openAuthority(path: string, witnessPath: string, enroll = false)
   if (!path || !witnessPath || path === ':memory:' || witnessPath === ':memory:') throw quarantine();
   const fresh = !existsSync(path);
   if (fresh && (enroll || existsSync(witnessPath))) throw quarantine();
-  if (!fresh && !enroll && !existsSync(witnessPath)) throw quarantine();
+  if (!fresh && !enroll && !existsSync(witnessPath)) {
+    throw new Error(`Financial authority quarantined. ${path} exists but its witness ${witnessPath} does not. ` +
+      'Upgrading from 0.17 or earlier: stop all writers, back up the database, then follow the upgrade steps in docs/operations.md ' +
+      '(holdfast enroll-ledger <database> <witness>). Previously enrolled: the witness is missing. Restore it and do not re-enroll.');
+  }
   if (enroll && existsSync(witnessPath)) throw quarantine();
   if (fresh) {
     mkdirSync(dirname(path), { recursive: true });
