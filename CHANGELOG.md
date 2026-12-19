@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0-rc.5 (developer preview)
+
+Startup now says how to enroll an existing 0.17 database when its witness file is missing, and warns not to re-enroll a ledger whose witness was lost.
+
+The new offline `risk` command calculates conditional one-hour, one-day and seven-day loss ceilings from a supplied inventory. It distinguishes agent compromise, owner exceptions and host key control. Missing effect bounds produce unknown results. Signing and rolling-window accounting are unchanged. See [risk assumptions](docs/risk.md).
+
+Known limitations of this preview, to be addressed before 0.18.0:
+
+- A managed payment stays counted against the daily limit until its settlement is confirmed. Automatic confirmation covers Ethereum mainnet only and is off unless `HOLDFAST_RECONCILE_ETHEREUM=true`. Elsewhere, total managed spending stops at the daily limit until the owner approves each further payment, and that approval is not re-checked against the running total.
+- If a managed transaction fails after signing or is dropped from the mempool, its nonce stays reserved and later managed requests from that wallet are refused. There is no recovery command yet. Use a fresh sandbox.
+- By default the witness is stored next to the database, so restoring a backup of both is not detected. Set `HOLDFAST_WITNESS_PATH` to separate storage.
+
 ## 0.18.0-rc.4 (developer preview)
 
 Managed transactions reserve exposure before signing. A request can carry a business idempotency key. A pre-sign cancellation keeps the instruction identity and task use. Uncertain signing or delivery keeps the commitment open.

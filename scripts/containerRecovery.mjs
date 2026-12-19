@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const local = process.argv.includes('--process');
 const dir = local ? mkdtempSync(join(tmpdir(),'hf-recovery-')).replaceAll('\\','/') : null;
-const tag = 'holdfast-local:rc4';
+const tag = 'holdfast-local:risk';
 const id = 'hf-synthetic-' + randomUUID();
 const args = ['run','--rm','--network','none','-i','-v',id+'-db:/app/data','-v',id+'-proof:/proof'];
 if (local) {

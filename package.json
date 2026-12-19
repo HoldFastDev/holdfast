@@ -1,6 +1,6 @@
 {
   "name": "@holdfastdev/holdfast",
-  "version": "0.18.0-rc.4",
+  "version": "0.18.0-rc.5",
   "mcpName": "io.github.HoldFastDev/holdfast",
   "description": "Holdfast: decode supported agent transactions, apply owner policy and review priced limit exceptions before managed signing.",
   "repository": {
@@ -75,6 +75,8 @@
     "README.md",
     "LICENSE.md",
     "docs/operations.md",
+    "docs/risk.md",
+    "examples/risk/*.json",
     "docs/reference.md",
     "docs/mandates.md",
     "docs/mcp.md",

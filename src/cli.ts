@@ -17,6 +17,7 @@ const usage = `Usage: holdfast [command]
 
   (none), mcp   Run the MCP server over stdio. Needs HOLDFAST_URL (see docs/mcp.md).
   try           Sandbox tour with a disposable wallet. Use --check for a noninteractive run.
+  risk          Calculate conditional loss. --demo or --policy <file> --state <file> [--json]
   init          Set Holdfast up in this folder for one agent (init --help for options).
   enroll-ledger <database> <witness>  Offline migration only. Read docs/operations.md first.
   start         Run Holdfast from the folder init set up.
@@ -29,6 +30,12 @@ if (command === '--version' || command === '-v') {
   console.log(VERSION);
 } else if (command === undefined || command === 'mcp') {
   await import('./mcp/stdio.js');
+} else if (command === 'risk') {
+  const { main } = await import('./cli/risk.js');
+  try { await main(rest); } catch (error) {
+    console.error(error instanceof SyntaxError ? 'Invalid risk JSON' : (error as Error).message);
+    process.exitCode = 2;
+  }
 } else if (command === 'try') {
   const { main } = await import('./cli/try.js');
   await main(rest);
