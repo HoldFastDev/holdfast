@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`holdfast vault plan` (preview)** writes the Safe Transaction Builder batch that caps the agent key's spending on-chain with Safe's audited Allowance Module, per token per 24 hours. A local experiment shows a stolen agent key held to the cap with no Holdfast process running. Holdfast does not yet route payments through the module. See [the vault guide](docs/vault.md).
+
 ## 0.18.0-rc.6 (developer preview)
 
 Fixes the limitations listed for rc.5 and the remaining findings of an independent review. Schema 9. Back up both files before upgrading: rc.5 and earlier cannot open the upgraded ledger.
