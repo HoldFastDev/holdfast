@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://holdfastdev.github.io/holdfast/",
-  "version": "0.19.0-rc.2",
+  "version": "0.18.0-rc.5",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@holdfastdev/holdfast",
-      "version": "0.19.0-rc.2",
+      "version": "0.18.0-rc.5",
       "transport": {
         "type": "stdio"
       },

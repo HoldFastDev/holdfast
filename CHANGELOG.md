@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.19.0-rc.2 (candidate)
+## 0.18.0-rc.5 (developer preview)
+
+Startup now says how to enroll an existing 0.17 database when its witness file is missing, and warns not to re-enroll a ledger whose witness was lost.
 
 The new offline `risk` command calculates conditional one-hour, one-day and seven-day loss ceilings from a supplied inventory. It distinguishes agent compromise, owner exceptions and host key control. Missing effect bounds produce unknown results. Signing and rolling-window accounting are unchanged. See [risk assumptions](docs/risk.md).
 

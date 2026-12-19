@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Holdfast | Payment authorization and conditional loss bounds</title>
-<meta name="description" content="Check supported payments before signing and evaluate how outstanding commitments change exposure in a fixed-value treasury.">
-<meta property="og:title" content="Holdfast | What can an agent spend?">
-<meta property="og:description" content="Check supported payments before signing and evaluate how outstanding commitments change exposure in a fixed-value treasury.">
+<title>Holdfast: the transaction firewall for AI agents that hold crypto</title>
+<meta name="description" content="Holdfast sits between an AI agent and its wallet key. Holdfast checks supported transactions against your rules before managed signing. Simulation is configurable.">
+<meta property="og:title" content="Holdfast: the transaction firewall for AI agents">
+<meta property="og:description" content="Holdfast checks supported transactions against your rules before managed signing. Simulation is configurable.">
 <meta property="og:image" content="https://holdfastdev.github.io/holdfast/og.png">
 <meta property="og:url" content="https://holdfastdev.github.io/holdfast/">
 <meta property="og:type" content="website">
@@ -46,6 +46,9 @@
   --indigo:#6366f1;
   --lavender:#a5b4fc;
   --teal:#2dd4bf;
+  --sent:#86efac;  --sent-bg:rgba(34,197,94,.12);  --sent-line:rgba(34,197,94,.45);
+  --held:#fcd34d;  --held-bg:rgba(245,158,11,.11); --held-line:rgba(245,158,11,.45);
+  --block:#fca5a5; --block-bg:rgba(239,68,68,.11); --block-line:rgba(239,68,68,.45);
   --sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
   --measure:62ch;
@@ -94,14 +97,29 @@ code,pre{font-family:var(--mono)}
 .btn svg{width:18px;height:18px;flex:none}
 .fine{margin-top:22px;font-size:14px;color:var(--dim)}
 
-.ledger{margin:0;border-block:1px solid var(--line);padding:20px 0;min-width:0}
-.ledger figcaption{color:var(--teal);font-weight:600}
-.ledger table{width:100%;border-collapse:collapse;font-size:clamp(14px,1.35vw,18px);font-variant-numeric:tabular-nums}
-.ledger th,.ledger td{text-align:right;padding:14px 0;border-bottom:1px solid var(--line)}
-.ledger th{font-weight:500;color:var(--soft)}
-.ledger th:first-child{text-align:left}
-.ledger p{color:var(--soft);font-size:15px;margin:18px 0 0}
-
+/* decision log: the one moving thing on the page */
+.log{
+  margin:0;
+  background:linear-gradient(180deg,rgba(16,23,44,.92),rgba(10,15,30,.92));
+  border:1px solid var(--line);border-radius:18px;
+  box-shadow:0 40px 80px -40px rgba(0,0,0,.9),0 0 0 1px rgba(99,102,241,.08) inset;
+  overflow:hidden;
+}
+.log-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--dim)}
+.log-head b{color:var(--soft);font-weight:600}
+.log ol{list-style:none;margin:0;padding:6px 0}
+.req{display:grid;grid-template-columns:1fr auto;gap:4px 16px;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.05)}
+.req:last-child{border-bottom:0}
+.ask{font-size:15px;color:var(--text);font-weight:500}
+.ask code{font-size:13.5px;color:var(--lavender)}
+.why{grid-column:1/-1;font-size:13.5px;color:var(--dim);line-height:1.45}
+.verdict{
+  align-self:start;font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;border:1px solid;
+}
+.v-sent{color:var(--sent);background:var(--sent-bg);border-color:var(--sent-line)}
+.v-held{color:var(--held);background:var(--held-bg);border-color:var(--held-line)}
+.v-block{color:var(--block);background:var(--block-bg);border-color:var(--block-line)}
+/* sections */
 section{padding:104px 0;border-bottom:1px solid var(--line)}
 section:nth-of-type(even){background:var(--deep)}
 h2{margin:0 0 18px;font-size:clamp(30px,3.6vw,44px);line-height:1.08;letter-spacing:-.035em;font-weight:700;max-width:22ch}
@@ -125,6 +143,7 @@ footer a:hover{color:#fff}
   .wrap{width:calc(100% - 36px)}
   .top .wrap{flex-direction:column;align-items:start;padding-top:16px;height:92px}
   .top nav{width:100%;gap:8px;justify-content:space-between}
+  .req{padding:14px;gap:6px}
   .lede{font-size:18px}
   footer nav{flex-wrap:wrap}
 }
@@ -160,36 +179,49 @@ footer a:hover{color:#fff}
 <div class="hero">
   <div class="wrap">
     <div>
-      <h1>What could an<br>agent <span>spend?</span></h1>
-      <p class="lede">A $5,000 daily limit can leave $10,000 at risk in one hour. Holdfast checks payments before signing. Its offline calculator shows how earlier commitments change the loss ceiling.</p>
+      <h1>Check the payment<br><span>before signing.</span></h1>
+      <p class="lede">An agent can call the right token contract and still pay the wrong person. Holdfast decodes the transfer and checks the recipient, amount and budget before its managed signer can act.</p>
       <div class="actions">
-        <a class="btn primary" href="#demo">Run the example</a>
+        <a class="btn primary" href="#demo">Run the sandbox</a>
         <a class="btn" href="https://github.com/HoldFastDev/holdfast/blob/main/docs/operations.md">Read the limits</a>
       </div>
     </div>
-    <figure class="ledger">
-      <figcaption>Agent compromise &middot; synthetic USD</figcaption>
-      <table>
-        <thead><tr><th scope="col">Horizon</th><th scope="col">No pending</th><th scope="col">$5,000 pending</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">1 hour</th><td>$5,000</td><td>$10,000</td></tr>
-          <tr><th scope="row">24 hours</th><td>$5,000</td><td>$10,000</td></tr>
-          <tr><th scope="row">7 days</th><td>$35,000</td><td>$40,000</td></tr>
-        </tbody>
-      </table>
-      <p>Conditional upper bounds for a closed $1 million treasury with fixed values and no owner exceptions. Control of the unrestricted key exposes the full balance.</p>
+    <figure class="log" aria-label="Selected sandbox decisions">
+      <figcaption class="log-head"><b>USDC transfer</b>Local sandbox</figcaption>
+      <ol>
+        <li class="req">
+          <span class="ask">50 USDC to the treasury</span>
+          <span class="verdict v-sent">Sent</span>
+          <span class="why">The recipient is listed and the payment fits the budget.</span>
+        </li>
+        <li class="req">
+          <span class="ask">50 USDC to another payee</span>
+          <span class="verdict v-block">Blocked</span>
+          <span class="why">Same contract, same amount. The recipient in calldata changed.</span>
+        </li>
+        <li class="req">
+          <span class="ask">900 USDC to the treasury</span>
+          <span class="verdict v-held">Held</span>
+          <span class="why">$901.08 including maximum gas exceeds the $500 automatic limit.</span>
+        </li>
+      </ol>
     </figure>
   </div>
 </div>
 <section id="demo">
   <div class="wrap">
-    <h2>When an old payment settles</h2>
-    <p class="intro">A payment authorized yesterday can settle today, just as fresh authorization capacity becomes available. The calculator counts both. It relies on a complete inventory and cannot discover missing signatures or allowances.</p>
-    <pre><code>node dist/cli.js risk --demo</code></pre>
-    <p class="intro">Run after building the 0.19.0-rc.2 candidate checkout. The published 0.18 preview below runs the separate transaction sandbox.</p>
+    <h2>Trace the decision</h2>
     <p class="intro">Use Node 24 in an empty directory. The demo creates a disposable key and a local chain stub. No funds or provider account required.</p>
-    <pre><code>npx -y @holdfastdev/holdfast@0.18.0-rc.4 try --check</code></pre>
-    <p class="intro">This runs the <a href="https://www.npmjs.com/package/@holdfastdev/holdfast/v/0.18.0-rc.4">0.18.0-rc.4 developer preview</a>. Omit <code>--check</code> to open the dashboard. The stable release remains 0.17.4. See the <a href="https://github.com/HoldFastDev/holdfast#quick-start">developer quickstart</a> for SDK installation.</p>
+    <pre><code>npx -y @holdfastdev/holdfast@0.18.0-rc.5 try --check</code></pre>
+    <p class="intro">This runs the <a href="https://www.npmjs.com/package/@holdfastdev/holdfast/v/0.18.0-rc.5">0.18.0-rc.5 developer preview</a>. Omit <code>--check</code> to open the dashboard. The stable release remains 0.17.4. See the <a href="https://github.com/HoldFastDev/holdfast#quick-start">developer quickstart</a> for SDK installation.</p>
+  </div>
+</section>
+<section id="exposure">
+  <div class="wrap">
+    <h2>How much could an agent lose?</h2>
+    <p class="intro">A $5,000 daily limit does not mean $5,000 at risk. A payment approved yesterday can still settle today, alongside a full new day of spending. The offline calculator adds outstanding commitments, owner exceptions and fees, and reports unknown when an input is missing.</p>
+    <pre><code>npx -y @holdfastdev/holdfast@0.18.0-rc.5 risk --demo</code></pre>
+    <p class="intro">It reads only the files you supply and makes no network requests. Read the <a href="https://github.com/HoldFastDev/holdfast/blob/main/docs/risk.md">model and its assumptions</a> before relying on a number.</p>
   </div>
 </section>
 <section id="how">
